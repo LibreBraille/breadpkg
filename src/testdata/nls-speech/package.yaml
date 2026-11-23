@@ -1,0 +1,17 @@
+package:
+  name: nls-speech
+  version: "0.5-1"
+  arch: armv7-3.2
+  abi: firmware
+  description: Shared speech providers, limited to NLS eReader hardware by policy.
+  section: sound
+  maintainer: distantorigin <distantorigin@distantorig.in>
+  license: MIT
+  policy: nls
+  targets: [nls-ereader-3.1.0]
+
+pipeline:
+  - uses: install
+    with: {from: files/nls-speech, to: /opt/bin/nls-speech, mode: "0755"}
+  - uses: checksums
+    with: {paths: relative}

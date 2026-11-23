@@ -1,0 +1,18 @@
+package:
+  name: boot-hook
+  version: "0.1-1"
+  arch: armv7-3.2
+  description: A boot hook in the firmware's init directory, with a symlink and checksums.
+  maintainer: distantorigin <distantorigin@distantorig.in>
+  license: MIT
+  targets: [braille-reader-2.6.0]
+
+pipeline:
+  - uses: install
+    with: {from: files/S61boot-hook, to: /etc/init.d/S61boot-hook, mode: "0755"}
+  - uses: install
+    with: {from: files/boot-hook.sh, to: /opt/lib/boot-hook/boot-hook.sh, mode: "0755"}
+  - uses: symlink
+    with: {path: /opt/bin/boot-hook, target: ../lib/boot-hook/boot-hook.sh}
+  - uses: checksums
+    with: {paths: relative}

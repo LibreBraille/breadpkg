@@ -1,0 +1,24 @@
+package:
+  name: tts-demo
+  version: "1.1-4"
+  arch: armv7-3.2
+  abi: entware
+  description: A speech engine built against Entware's libraries.
+  section: sound
+  maintainer: distantorigin <distantorigin@distantorig.in>
+  license: Apache-2.0
+  url: https://example.com/tts-demo
+  depends: [libc]
+  targets: [nls-ereader-3.0.1, nls-ereader-3.1.0]
+
+pipeline:
+  - uses: install
+    with: {from: files/provider, to: /opt/lib/tts-demo/provider, mode: "0755"}
+  - uses: install
+    with: {from: files/demo.conf, to: /opt/share/nls-speech/synthesizers/demo.conf}
+  - uses: install
+    with: {from: files/voices, to: /opt/share/tts-demo/lang}
+  - uses: speech-provider
+    with: {id: demo, name: Demo Voice, default-voice: en-US}
+  - uses: checksums
+    with: {paths: absolute}

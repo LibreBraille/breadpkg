@@ -1,0 +1,2 @@
+/opt/lib/braille-shell/update-development-tools.sh || echo 'Braille Shell: Development Tools unchanged.' >&2
+/opt/etc/init.d/S80braille-shell start

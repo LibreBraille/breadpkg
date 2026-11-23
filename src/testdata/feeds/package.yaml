@@ -1,0 +1,13 @@
+package:
+  name: feeds
+  version: "1.2-2"
+  arch: all
+  description: Selects the package feeds for this reader.
+  section: admin
+  maintainer: distantorigin <distantorigin@distantorig.in>
+  license: MIT
+  targets: [all]
+
+pipeline:
+  - uses: target-selector
+    with: {from: files/bread-target, to: /opt/bin/bread-target}

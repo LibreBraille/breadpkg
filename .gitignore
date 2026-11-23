@@ -1,0 +1,5 @@
+breadpkg
+breadpkg.exe
+breadpkg-linux
+dist/
+.breadpkg/

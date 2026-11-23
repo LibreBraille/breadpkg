@@ -1,0 +1,20 @@
+package:
+  name: hello
+  version: "0.1-1"
+  arch: armv7-3.2
+  description: A greeting program with separate documentation.
+  maintainer: distantorigin <distantorigin@distantorig.in>
+  license: MIT
+  targets: [braille-reader-2.6.0]
+
+pipeline:
+  - uses: install
+    with: {from: files/hello, to: /opt/bin/hello, mode: "0755"}
+
+subpackages:
+  - name: hello-docs
+    description: Documentation for hello.
+    section: doc
+    pipeline:
+      - uses: install
+        with: {from: docs, to: /opt/share/doc/hello}

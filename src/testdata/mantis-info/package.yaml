@@ -1,0 +1,14 @@
+package:
+  name: mantis-info
+  version: "0.1-1"
+  arch: armv7-3.2
+  abi: firmware
+  description: A system information app that only works on the APH Mantis Q40.
+  maintainer: distantorigin <distantorigin@distantorig.in>
+  license: MIT
+  policy: mantis
+  targets: [mantis-2.6.0]
+
+pipeline:
+  - uses: install
+    with: {from: files/mantis-info, to: /opt/bin/mantis-info, mode: "0755"}

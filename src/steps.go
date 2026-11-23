@@ -1,0 +1,563 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// Ctx is what a step sees while one package is being assembled.
+type Ctx struct {
+	Recipe  *Recipe
+	Pkg     string            // package being built (main or a subpackage)
+	WorkDir string            // the recipe directory
+	SrcDir  string            // fetched sources
+	PkgDir  string            // staging root
+	Modes   map[string]int64  // explicit modes, keyed by package path without a leading slash
+	Links   map[string]string // symlinks, same keys, to their targets
+	Targets *Targets          // openbread's targets.json
+	Depends []string          // dependencies added by steps
+	Scripts map[string]*Parts // maintainer-script fragments
+}
+
+// Parts holds the fragments a step contributes to one maintainer script.
+type Parts struct{ Fragments []string }
+
+func (c *Ctx) fragment(script, text string) {
+	p := c.Scripts[script]
+	if p == nil {
+		p = &Parts{}
+		c.Scripts[script] = p
+	}
+	p.Fragments = append(p.Fragments, text)
+}
+
+func (c *Ctx) addDepend(d string) {
+	name, _, _, _ := ParseDepend(d)
+	if hasDepend(c.Depends, name) || hasDepend(c.Recipe.Package.Depends, name) {
+		return
+	}
+	c.Depends = append(c.Depends, d)
+}
+
+func (c *Ctx) expand(s string) string {
+	return os.Expand(s, func(k string) string {
+		switch k {
+		case "srcdir":
+			return c.SrcDir
+		case "pkgdir":
+			return c.PkgDir
+		case "workdir":
+			return c.WorkDir
+		}
+		return "$" + k
+	})
+}
+
+type stepKind struct {
+	apply    func(c *Ctx, with *yaml.Node) error
+	finalize func(c *Ctx, with *yaml.Node) error
+}
+
+var stepKinds map[string]stepKind
+
+func init() {
+	stepKinds = map[string]stepKind{
+		"install":         {apply: stepInstall},
+		"symlink":         {apply: stepSymlink},
+		"target-selector": {apply: stepTargetSelector},
+		"menu":            {apply: stepMenu},
+		"speech-provider": {apply: stepSpeech, finalize: finalizeSpeech},
+		"checksums":       {finalize: finalizeChecksums},
+	}
+}
+
+func decodeWith(n *yaml.Node, out any) error {
+	if n.Kind == 0 {
+		return errors.New("missing with")
+	}
+	data, err := yaml.Marshal(n)
+	if err != nil {
+		return err
+	}
+	if err := decodeStrict(data, out); err != nil {
+		return friendlyYAML(err, false)
+	}
+	return nil
+}
+
+// packagePath validates a destination and returns it without the leading
+// slash. Packages may install anywhere on the reader, such as /etc/init.d for
+// a boot hook; the path must be absolute and free of ".." parts.
+func packagePath(p string) (string, error) {
+	if !path.IsAbs(p) {
+		return "", fmt.Errorf("destination %q must be absolute", p)
+	}
+	for _, part := range strings.Split(p, "/") {
+		if part == ".." {
+			return "", fmt.Errorf("destination %q must not contain ..", p)
+		}
+	}
+	clean := path.Clean(p)
+	if clean == "/" {
+		return "", fmt.Errorf("destination %q is the root directory", p)
+	}
+	return strings.TrimPrefix(clean, "/"), nil
+}
+
+func parseMode(s string) (int64, error) {
+	if s == "" {
+		return 0, nil
+	}
+	m, err := strconv.ParseInt(s, 8, 32)
+	if err != nil || m < 0 || m > 0o777 {
+		return 0, fmt.Errorf("invalid mode %q (use an octal string like \"0755\")", s)
+	}
+	return m, nil
+}
+
+// ---- install ----------------------------------------------------------
+
+type installWith struct {
+	From string `yaml:"from"`
+	To   string `yaml:"to"`
+	Mode string `yaml:"mode"`
+}
+
+func stepInstall(c *Ctx, n *yaml.Node) error {
+	var w installWith
+	if err := decodeWith(n, &w); err != nil {
+		return fmt.Errorf("install: %w", err)
+	}
+	dest, err := packagePath(c.expand(w.To))
+	if err != nil {
+		return fmt.Errorf("install: %w", err)
+	}
+	mode, err := parseMode(w.Mode)
+	if err != nil {
+		return fmt.Errorf("install: %w", err)
+	}
+	from := c.expand(w.From)
+	if !filepath.IsAbs(from) {
+		from = filepath.Join(c.WorkDir, from)
+	}
+	info, err := os.Lstat(from)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("install: %q does not exist. Paths are relative to the recipe directory; if a build step should create it, check that step", w.From)
+	}
+	if err != nil {
+		return fmt.Errorf("install: %w", err)
+	}
+	// Symlinks are kept as symlinks, whether named directly or found in a tree.
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return c.copyLink(from, dest)
+	}
+	if !info.IsDir() {
+		return c.copyFile(from, dest, mode, info)
+	}
+	return filepath.WalkDir(from, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		fi, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(from, p)
+		target := path.Join(dest, filepath.ToSlash(rel))
+		if fi.Mode()&fs.ModeSymlink != 0 {
+			return c.copyLink(p, target)
+		}
+		return c.copyFile(p, target, mode, fi)
+	})
+}
+
+func (c *Ctx) copyLink(src, dest string) error {
+	target, err := os.Readlink(src)
+	if err != nil {
+		return err
+	}
+	return c.addLink(dest, filepath.ToSlash(target))
+}
+
+func (c *Ctx) addLink(dest, target string) error {
+	if target == "" || strings.ContainsAny(target, "\x00\r\n") {
+		return fmt.Errorf("invalid symlink target %q", target)
+	}
+	if c.Links == nil {
+		c.Links = map[string]string{}
+	}
+	c.Links[dest] = target
+	return nil
+}
+
+// ---- target-selector --------------------------------------------------
+
+// stepTargetSelector installs a script after replacing @TARGETS@ and @MODELS@
+// with the tables from targets.json. It is how bread-feeds gets its
+// bread-target script.
+func stepTargetSelector(c *Ctx, n *yaml.Node) error {
+	var w installWith
+	if err := decodeWith(n, &w); err != nil {
+		return fmt.Errorf("target-selector: %w", err)
+	}
+	if c.Targets == nil {
+		return errors.New("target-selector: no targets.json loaded")
+	}
+	dest, err := packagePath(c.expand(w.To))
+	if err != nil {
+		return fmt.Errorf("target-selector: %w", err)
+	}
+	mode, err := parseMode(w.Mode)
+	if err != nil {
+		return fmt.Errorf("target-selector: %w", err)
+	}
+	from := c.expand(w.From)
+	if !filepath.IsAbs(from) {
+		from = filepath.Join(c.WorkDir, from)
+	}
+	script, err := os.ReadFile(from)
+	if err != nil {
+		return fmt.Errorf("target-selector: %w", err)
+	}
+	script = bytes.ReplaceAll(script, []byte("\r\n"), []byte("\n"))
+	var table, models strings.Builder
+	for _, name := range c.Targets.TargetOrder {
+		table.WriteString("\n" + name + " " + strings.Join(c.Targets.Targets[name].Patterns(), " "))
+	}
+	table.WriteString("\n")
+	for _, model := range c.Targets.ModelOrder {
+		models.WriteString("\n" + model + " " + c.Targets.Platform.Models[model])
+	}
+	models.WriteString("\n")
+	script = bytes.ReplaceAll(script, []byte("@TARGETS@"), []byte(table.String()))
+	script = bytes.ReplaceAll(script, []byte("@MODELS@"), []byte(models.String()))
+	if mode == 0 {
+		mode = 0o755
+	}
+	return c.put(dest, script, mode)
+}
+
+// ---- symlink ----------------------------------------------------------
+
+type symlinkWith struct {
+	Path   string `yaml:"path"`
+	Target string `yaml:"target"`
+}
+
+func stepSymlink(c *Ctx, n *yaml.Node) error {
+	var w symlinkWith
+	if err := decodeWith(n, &w); err != nil {
+		return fmt.Errorf("symlink: %w", err)
+	}
+	dest, err := packagePath(c.expand(w.Path))
+	if err != nil {
+		return fmt.Errorf("symlink: %w", err)
+	}
+	return c.addLink(dest, w.Target)
+}
+
+func (c *Ctx) copyFile(src, dest string, mode int64, info fs.FileInfo) error {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	if mode == 0 {
+		mode = 0o644
+		if info.Mode()&0o111 != 0 {
+			mode = 0o755
+		}
+	}
+	return c.put(dest, data, mode)
+}
+
+func (c *Ctx) put(dest string, data []byte, mode int64) error {
+	target := filepath.Join(c.PkgDir, filepath.FromSlash(dest))
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(target, data, 0o644); err != nil {
+		return err
+	}
+	c.Modes[dest] = mode
+	return nil
+}
+
+// ---- menu -------------------------------------------------------------
+
+type menuWith struct {
+	ID      int    `yaml:"id"`
+	Name    string `yaml:"name"`
+	Exec    string `yaml:"exec"`
+	Service string `yaml:"service"`
+	Entry   *bool  `yaml:"entry"`
+	File    string `yaml:"file"`
+}
+
+var servicePattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
+
+const bread = "/opt/lib/bread-menuext/bread-menu"
+const appsDir = "/opt/etc/bread-menu/apps.d"
+
+func stepMenu(c *Ctx, n *yaml.Node) error {
+	var w menuWith
+	if err := decodeWith(n, &w); err != nil {
+		return fmt.Errorf("menu: %w", err)
+	}
+	entry := w.Entry == nil || *w.Entry
+	if w.ID <= 0 {
+		return errors.New("menu: set id to the activity ID for this app, a number no other app uses")
+	}
+	for _, f := range []struct{ k, v string }{{"name", w.Name}, {"exec", w.Exec}} {
+		if strings.TrimSpace(f.v) == "" || strings.ContainsAny(f.v, "\r\n") {
+			return fmt.Errorf("menu: %s must be one non-empty line", f.k)
+		}
+	}
+	if !servicePattern.MatchString(w.Service) {
+		return fmt.Errorf("menu: service %q is not valid. Use the app's D-Bus service name, letters, digits and _ only", w.Service)
+	}
+	file := w.File
+	if file == "" {
+		file = c.Pkg + ".conf"
+	}
+	if strings.ContainsAny(file, "/\\") || !strings.HasSuffix(file, ".conf") {
+		return fmt.Errorf("menu: file must be a plain NAME.conf, not %q", file)
+	}
+	lines := []string{
+		fmt.Sprintf("id=%d", w.ID),
+		fmt.Sprintf("app_id=org.bread.menutest.%d", w.ID),
+		"name=" + w.Name,
+		"exec=" + w.Exec,
+	}
+	if entry {
+		lines = append(lines, "menu="+w.Name)
+	}
+	lines = append(lines, "service="+w.Service)
+	if err := c.put(strings.TrimPrefix(appsDir, "/")+"/"+file, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		return err
+	}
+	if entry {
+		c.addDepend("bread-menuext >= 0.2-1")
+	} else {
+		c.addDepend("bread-menuext >= 0.2-2")
+	}
+	label := titleWords(w.Name)
+	noun, action := "registration", "added"
+	if entry {
+		noun = "menu entry"
+	}
+	c.fragment("postinst", fmt.Sprintf(`status=0
+/bin/sh %s sync --require %s || status=$?
+case "$status" in
+    0) ;;
+    3) echo '%s: the root filesystem is read-only; the %s is %s at the next boot.' >&2 ;;
+    *) echo "%s: menu registration failed (bread-menu exit $status)." >&2; exit 1 ;;
+esac
+`, bread, w.Service, shq(label), noun, action, shq(label)))
+	conf := appsDir + "/" + file
+	c.fragment("prerm", fmt.Sprintf(`conf=%s
+if [ -e "$conf" ] || [ -L "$conf" ]; then mv -f "$conf" "$conf.removing"; fi
+status=0
+/bin/sh %s sync --require %s || status=$?
+case "$status" in
+    0|3)
+        rm -f "$conf.removing"
+        [ "$status" = 0 ] || echo '%s: the root filesystem is read-only; the %s is removed at the next boot.' >&2 ;;
+    *)
+        if [ -e "$conf.removing" ] || [ -L "$conf.removing" ]; then mv -f "$conf.removing" "$conf"; fi
+        echo "%s: menu removal failed (bread-menu exit $status)." >&2
+        exit 1 ;;
+esac
+`, conf, bread, w.Service, shq(label), noun, shq(label)))
+	return nil
+}
+
+func shq(s string) string { return strings.ReplaceAll(s, "'", `'\''`) }
+
+func titleWords(s string) string {
+	words := strings.Fields(s)
+	for i, w := range words {
+		words[i] = strings.ToUpper(w[:1]) + w[1:]
+	}
+	return strings.Join(words, " ")
+}
+
+// ---- speech-provider --------------------------------------------------
+
+type speechWith struct {
+	ID           string `yaml:"id"`
+	Name         string `yaml:"name"`
+	DefaultVoice string `yaml:"default-voice"`
+}
+
+var engineIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.+-]{0,62}$`)
+
+func stepSpeech(c *Ctx, n *yaml.Node) error {
+	var w speechWith
+	if err := decodeWith(n, &w); err != nil {
+		return fmt.Errorf("speech-provider: %w", err)
+	}
+	if !engineIDPattern.MatchString(w.ID) {
+		return fmt.Errorf("speech-provider: invalid id %q", w.ID)
+	}
+	for _, r := range w.Name {
+		if r < 32 {
+			return errors.New("speech-provider: invalid name")
+		}
+	}
+	c.addDepend("nls-speech >= 0.5-1")
+	c.addDepend("enhanced-speech-settings >= 0.5-1")
+	// NLS discovers providers immediately. The native server snapshots its voice
+	// catalogue at startup; refresh metadata and request a reboot on that profile.
+	hook := fmt.Sprintf(`helper=/opt/lib/enhanced-speech-settings/providers
+if [ -x "$helper" ]; then "$helper" refresh '%s'; fi
+if [ -r /etc/sw-versions ] &&
+   [ "$(awk 'NF { print $1 ":" $2 }' /etc/sw-versions)" = Braille_Reader:2.6.0_build5120 ]; then
+    if [ -x /opt/bin/nls-speech ]; then
+        /opt/bin/nls-speech refresh || echo 'Speech metadata will refresh at the next boot.' >&2
+    fi
+    mkdir -p /run
+    touch /run/reboot-required
+    grep -Fqx 'nls-speech' /run/reboot-required.pkgs 2>/dev/null || printf '%%s\n' nls-speech >> /run/reboot-required.pkgs
+    echo 'REBOOT REQUIRED: native speech voices are refreshed when the audio server starts.'
+fi
+`, shq(w.ID))
+	c.fragment("postinst", hook+"echo 'Reopen Settings > Speech to select the synthesizer and voice.'\n")
+	c.fragment("postrm", hook)
+	// Restore owned native primary/secondary selections while the provider and
+	// live service still exist. Upgrades preserve the selected engine and voice.
+	c.fragment("prerm", fmt.Sprintf(`if [ -r /etc/sw-versions ] &&
+   [ "$(awk 'NF { print $1 ":" $2 }' /etc/sw-versions)" = Braille_Reader:2.6.0_build5120 ] &&
+   [ -x /opt/lib/nls-speech/registry ]; then
+    /opt/lib/nls-speech/registry restore-engine '%s'
+fi
+`, shq(w.ID)))
+	return nil
+}
+
+// finalizeSpeech checks that the package installs the provider manifest.
+func finalizeSpeech(c *Ctx, n *yaml.Node) error {
+	var w speechWith
+	if err := decodeWith(n, &w); err != nil {
+		return err
+	}
+	manifest := "opt/share/nls-speech/synthesizers/" + w.ID + ".conf"
+	if _, ok := c.Modes[manifest]; !ok {
+		if _, err := os.Stat(filepath.Join(c.PkgDir, filepath.FromSlash(manifest))); err != nil {
+			return fmt.Errorf("speech-provider: package must install /%s", manifest)
+		}
+	}
+	return nil
+}
+
+// ---- checksums --------------------------------------------------------
+
+type checksumsWith struct {
+	To    string `yaml:"to"`
+	Paths string `yaml:"paths"`
+}
+
+// finalizeChecksums writes a SHA256SUMS file covering every other regular
+// file in the package. Symlinks are skipped. paths picks the format that the
+// package's own verifier expects: "relative" writes opt/..., "absolute" /opt/...
+func finalizeChecksums(c *Ctx, n *yaml.Node) error {
+	var w checksumsWith
+	if err := decodeWith(n, &w); err != nil {
+		return fmt.Errorf("checksums: %w", err)
+	}
+	if w.Paths != "relative" && w.Paths != "absolute" {
+		return errors.New("checksums: paths must be relative or absolute")
+	}
+	to := w.To
+	if to == "" {
+		to = "/opt/lib/" + c.Pkg + "/SHA256SUMS"
+	}
+	dest, err := packagePath(to)
+	if err != nil {
+		return fmt.Errorf("checksums: %w", err)
+	}
+	files, err := c.stagedFiles()
+	if err != nil {
+		return err
+	}
+	prefix := ""
+	if w.Paths == "absolute" {
+		prefix = "/"
+	}
+	var b bytes.Buffer
+	for _, f := range files {
+		if f.Name == dest {
+			return errors.New("checksums: the checksum file is generated by breadpkg")
+		}
+		if f.Link != "" {
+			continue
+		}
+		h := sha256.Sum256(f.Data)
+		fmt.Fprintf(&b, "%s  %s%s\n", hex.EncodeToString(h[:]), prefix, f.Name)
+	}
+	return c.put(dest, b.Bytes(), 0o644)
+}
+
+// stagedFiles lists every file and symlink in the package, sorted. Symlinks
+// come from the symlink and install steps and from links a runs step made in
+// the staging root.
+func (c *Ctx) stagedFiles() ([]File, error) {
+	var files []File
+	seen := map[string]bool{}
+	err := filepath.WalkDir(c.PkgDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		fi, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(c.PkgDir, p)
+		name := filepath.ToSlash(rel)
+		seen[name] = true
+		if fi.Mode()&fs.ModeSymlink != 0 {
+			target, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			files = append(files, File{Name: name, Mode: 0o777, Link: filepath.ToSlash(target)})
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		mode, ok := c.Modes[name]
+		if !ok {
+			mode = 0o644
+			if fi.Mode()&0o111 != 0 {
+				mode = 0o755
+			}
+		}
+		files = append(files, File{Name: name, Mode: mode, Data: data})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for name, target := range c.Links {
+		if seen[name] {
+			return nil, fmt.Errorf("/%s is both a file and a symlink", name)
+		}
+		files = append(files, File{Name: name, Mode: 0o777, Link: target})
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
+	return files, nil
+}

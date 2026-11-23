@@ -1,0 +1,18 @@
+#!/bin/sh
+# Entware boot hook. Offline package roots never execute this hook.
+set -eu
+# Package scripts may run with a PATH that lacks start-stop-daemon.
+PATH=/opt/bin:/opt/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+case "${1:-start}" in
+    start) /opt/bin/bread-app-run /opt/lib/braille-shell/braille-shell --daemon ;;
+    stop)
+        # Wait for the app to exit so package removal never deletes its files under it.
+        start-stop-daemon -K -q -x /opt/lib/braille-shell/braille-shell || :
+        for second in 1 2 3 4 5; do
+            start-stop-daemon -K -t -q -x /opt/lib/braille-shell/braille-shell || break
+            sleep 1
+        done ;;
+    restart) "$0" stop; "$0" start ;;
+    *) echo 'Usage: S80braille-shell {start|stop|restart}' >&2; exit 2 ;;
+esac

@@ -1,0 +1,192 @@
+# Recipe reference
+
+A recipe is a file named package.yaml. Each package lives in its own directory, next to the files it installs.
+
+```yaml
+package:
+  name: braille-shell
+  version: "0.2-2"
+  arch: armv7-3.2
+  abi: firmware
+  description: Terminal on the braille display.
+  section: utils
+  maintainer: Your Name <you@example.com>
+  license: MIT
+  reboot-required: true
+  depends:
+    - bread-app-runtime >= 0.2-5
+  targets: [braille-reader-2.6.0, nls-ereader-3.0.1, nls-ereader-3.1.0]
+
+pipeline:
+  - runs: sh build.sh
+  - uses: install
+    with: {from: dist/braille-shell, to: /opt/lib/braille-shell/braille-shell, mode: "0755"}
+  - uses: menu
+    with:
+      id: 1004
+      name: braille shell
+      exec: /opt/bin/bread-app-run /opt/lib/braille-shell/braille-shell --daemon
+      service: braille_shell
+      entry: false
+```
+
+breadpkg rejects fields it doesn't know, so a typo is an error, not a silent no-op.
+
+## Package
+
+| Field | Notes |
+| --- | --- |
+| name | Lowercase letters, digits, and + _ . - |
+| version | A quoted string, such as "1.1-4". The part after the dash is the package release. |
+| arch | armv7-3.2 or all. |
+| abi | firmware, entware, or omitted. See below. |
+| description | One line. |
+| section | Optional. For example utils or sound. |
+| maintainer | Name and email. |
+| license | An SPDX identifier, such as MIT. |
+| url | Optional. The project's home page. |
+| reboot-required | true adds Reboot-Required: yes. |
+| depends | A list like "bread-app-runtime >= 0.2-5". Operators are <<, <=, =, >= and >>. |
+| targets | Required. The firmware the package supports, from the target list. Run breadpkg targets to see them. The package refuses to install on any other firmware. |
+| policy | Optional. Use it when the package only works on certain hardware, such as nls or mantis. breadpkg then rejects a target that is wider. See [Targets or policy?](targets.md#targets-or-policy). |
+
+The abi field says which glibc your programs use:
+
+- firmware: the program runs on the reader's own glibc, version 2.26 or older. Don't list libc in depends.
+- entware: the program runs with Entware's libraries, glibc 2.27 or older. List libc in depends.
+
+## Sources
+
+Sources are optional. breadpkg downloads each one, checks its hash, and unpacks it into $srcdir.
+
+```yaml
+sources:
+  - url: https://github.com/jpwhiting/svox-pico/archive/422a3bb.tar.gz
+    sha256: ""
+```
+
+Run breadpkg checksum to fill in the hashes. The first time you build, breadpkg caches each download by hash, so later builds work offline.
+
+## Pipeline
+
+The pipeline is a list of steps, run in order.
+
+### runs
+
+Runs a shell command in the recipe directory with sh -e.
+
+```yaml
+- runs: make DESTDIR=$pkgdir/opt/lib/hello install
+```
+
+Your command can use these variables: $srcdir for unpacked sources, $pkgdir for the files that go in the package, and $workdir for the recipe directory. breadpkg clears the rest of the environment, except PATH and HOME, so builds don't depend on your shell. It sets SOURCE_DATE_EPOCH, TZ=UTC and LC_ALL=C.
+
+### install
+
+Copies a file or a directory into the package.
+
+| Field | Notes |
+| --- | --- |
+| from | A path in the recipe directory, or one that starts with $srcdir. |
+| to | An absolute path on the reader. It can be anywhere, such as /etc/init.d for a boot hook. |
+| mode | An octal string, such as "0755". Defaults to 0644, or 0755 for executable files. |
+
+Symlinks inside a directory you install stay symlinks.
+
+### symlink
+
+Adds a symlink to the package.
+
+```yaml
+- uses: symlink
+  with: {path: /opt/bin/hello, target: ../lib/hello/hello}
+```
+
+The target can be relative or absolute. A link your runs command creates in $pkgdir works too.
+
+### checksums
+
+Writes a SHA256SUMS file that lists every regular file in the package, for packages that verify themselves. Put it after the steps that add files.
+
+```yaml
+- uses: checksums
+  with: {paths: relative}
+```
+
+| Field | Notes |
+| --- | --- |
+| paths | Required. Use relative for opt/bin/hello, or absolute for /opt/bin/hello. Pick the form your own verifier expects. |
+| to | Optional. Defaults to /opt/lib/NAME/SHA256SUMS. |
+
+### menu
+
+Registers the app with the reader's menu. breadpkg writes the registry file in /opt/etc/bread-menu/apps.d, adds the scripts that run bread-menu sync on install and remove, and adds a dependency on bread-menuext.
+
+| Field | Notes |
+| --- | --- |
+| id | The activity ID. Each app needs its own. |
+| name | The label. |
+| exec | The command that starts the app. |
+| service | The app's D-Bus service name. bread-menu creates the D-Bus policy from it. |
+| entry | Set to false for an app that another app opens. It gets a D-Bus policy but no menu row. Defaults to true. |
+| file | The registry file name. Defaults to NAME.conf. |
+
+### speech-provider
+
+Registers a speech engine for Settings. Your package must install the engine's manifest at /opt/share/nls-speech/synthesizers/ID.conf.
+
+```yaml
+- uses: speech-provider
+  with: {id: pico, name: SVOX Pico}
+```
+
+breadpkg adds the nls-speech and enhanced-speech-settings dependencies and the scripts that refresh the voice list. Add a checksums step if the engine verifies its files.
+
+### target-selector
+
+Installs a script after filling in two placeholders: @TARGETS@ becomes the table of targets and their firmware patterns, and @MODELS@ becomes the table of model names. Both come from the target list, in its order. The bread-feeds package uses this for bread-target.
+
+```yaml
+- uses: target-selector
+  with: {from: files/bread-target, to: /opt/bin/bread-target}
+```
+
+## Scripts
+
+To run your own commands at install time, put preinst, postinst, prerm or postrm files next to package.yaml. In postinst, prerm and postrm, write only the commands. breadpkg adds the shebang and wraps them:
+
+- Every script does nothing when the package is installed into an offline root.
+- preinst checks the firmware against targets first, then runs yours. Yours must start with #!/bin/sh.
+- postinst runs the steps' commands, such as the menu sync, then yours.
+- prerm does nothing on upgrade. Otherwise it runs yours, then the steps' cleanup.
+- postrm runs the steps' commands, then yours.
+
+## Test
+
+Test steps run after the build, on your machine, with $pkgdir set. They can't run ARM programs.
+
+```yaml
+test:
+  - runs: python3 test_provider.py
+```
+
+## Subpackages
+
+One recipe can produce more than one package. Each subpackage has its own pipeline and its own scripts, named NAME.postinst and so on. It inherits everything else from the main package.
+
+```yaml
+subpackages:
+  - name: hello-docs
+    description: Documentation for hello.
+    pipeline:
+      - uses: install
+        with: {from: docs, to: /opt/share/doc/hello}
+```
+
+## Output
+
+breadpkg build writes NAME_VERSION_ARCH.ipk to dist, with a .build.json file that records the hash of every input. It then lints the package and deletes it if lint fails.
+
+Lint checks that programs are ARM hard-float and fit the glibc limit, that the package has a license, and that its scripts are executable shell scripts. Packages can install anywhere on the reader.
+
+Two optional checks need extra input. Add -feed with a Packages file to check that dependencies exist and the version is newer than the published one. Lint also checks the package against its policy and the retired names. See [Targets and policy](targets.md).
