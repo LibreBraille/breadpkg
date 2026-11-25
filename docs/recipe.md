@@ -149,14 +149,14 @@ Registers the app with the reader's menu. breadpkg writes the registry file in /
 
 ### speech-provider
 
-Registers a speech engine for Settings. Your package must install the engine's manifest at /opt/share/nls-speech/synthesizers/ID.conf.
+Registers a speech engine for Settings. Your package must install exactly one manifest, at /opt/share/bread-speech/synthesizers/ID.conf or /opt/share/nls-speech/synthesizers/ID.conf.
 
 ```yaml
 - uses: speech-provider
   with: {id: pico, name: SVOX Pico}
 ```
 
-breadpkg adds the nls-speech and enhanced-speech-settings dependencies and the scripts that refresh the voice list. Add a checksums step if the engine verifies its files.
+The package depends on bread-speech-runtime (>= 0.6-3) and suggests enhanced-speech-settings. breadpkg also adds the scripts that refresh the voice list. nls-speech and bread-native-speech each provide the runtime on their firmware. Add a checksums step if the engine verifies its files.
 
 ### target-selector
 

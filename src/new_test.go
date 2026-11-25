@@ -335,7 +335,7 @@ func TestBuildSummary(t *testing.T) {
 	}
 	out.Reset()
 	got[1].Print(&out, true)
-	contains(t, "verbose summary", out.String(), "Needs:     libc, nls-speech", "/opt/share/tts-demo/lang/en-US_sg.bin")
+	contains(t, "verbose summary", out.String(), "Needs:     libc, bread-speech-runtime", "/opt/share/tts-demo/lang/en-US_sg.bin")
 	if strings.Contains(out.String(), "use -v") {
 		t.Error("verbose output should list everything")
 	}

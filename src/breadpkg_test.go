@@ -233,7 +233,8 @@ func TestSpeechEngine(t *testing.T) {
 	_, ipk := build(t, "tts-demo")
 	control := string(ipk.controlFile("control").Data)
 	contains(t, "control", control,
-		"Depends: libc, nls-speech (>= 0.5-1), enhanced-speech-settings (>= 0.5-1)\n",
+		"Depends: libc, bread-speech-runtime (>= 0.6-3)\n",
+		"Suggests: enhanced-speech-settings (>= 0.6-3)\n",
 		"URL: https://example.com/tts-demo\n", "Section: sound\n", "License: Apache-2.0\n")
 	if strings.Contains(control, "Reboot-Required") {
 		t.Error("tts-demo does not need a reboot")
@@ -254,6 +255,16 @@ func TestSpeechEngine(t *testing.T) {
 	if strings.Contains(script(t, ipk, "preinst"), "Reopen") {
 		t.Error("preinst is only the target guard")
 	}
+}
+
+func TestSpeechEngineManifestInEitherDirectory(t *testing.T) {
+	dir := copyRecipe(t, "tts-demo")
+	edit(t, dir, "to: /opt/share/nls-speech/synthesizers/demo.conf", "to: /opt/share/bread-speech/synthesizers/demo.conf")
+	buildDir(t, dir)
+	// One manifest only: a second in the other directory is refused.
+	dir = copyRecipe(t, "tts-demo")
+	edit(t, dir, "  - uses: speech-provider", "  - uses: install\n    with: {from: files/demo.conf, to: /opt/share/bread-speech/synthesizers/demo.conf}\n  - uses: speech-provider")
+	buildFails(t, dir, "exactly one")
 }
 
 func TestSpeechEngineNeedsManifest(t *testing.T) {

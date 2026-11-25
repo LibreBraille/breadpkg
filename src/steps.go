@@ -426,20 +426,26 @@ func stepSpeech(c *Ctx, n *yaml.Node) error {
 			return errors.New("speech-provider: invalid name")
 		}
 	}
-	c.addDepend("nls-speech >= 0.5-1")
-	c.addDepend("enhanced-speech-settings >= 0.5-1")
+	// nls-speech provides the runtime on NLS firmware, and bread-native-speech
+	// provides it on Braille Reader firmware.
+	c.addDepend("bread-speech-runtime >= 0.6-3")
+	c.addSuggest("enhanced-speech-settings >= 0.6-3")
 	// NLS discovers providers immediately. The native server snapshots its voice
 	// catalogue at startup; refresh metadata and request a reboot on that profile.
-	hook := fmt.Sprintf(`helper=/opt/lib/enhanced-speech-settings/providers
+	hook := fmt.Sprintf(`helper=/opt/lib/bread-speech-common/providers
 if [ -x "$helper" ]; then "$helper" refresh '%s'; fi
 if [ -r /etc/sw-versions ] &&
    [ "$(awk 'NF { print $1 ":" $2 }' /etc/sw-versions)" = Braille_Reader:2.6.0_build5120 ]; then
-    if [ -x /opt/bin/nls-speech ]; then
-        /opt/bin/nls-speech refresh || echo 'Speech metadata will refresh at the next boot.' >&2
+    if [ -x /opt/bin/bread-native-speech ]; then
+        if [ ! -x /opt/bin/nls-speech ] && [ -f /opt/etc/bread-native-speech.migration ]; then
+            /opt/bin/bread-native-speech enable
+        else
+            /opt/bin/bread-native-speech refresh || echo 'Speech metadata will refresh at the next boot.' >&2
+        fi
     fi
     mkdir -p /run
     touch /run/reboot-required
-    grep -Fqx 'nls-speech' /run/reboot-required.pkgs 2>/dev/null || printf '%%s\n' nls-speech >> /run/reboot-required.pkgs
+    grep -Fqx 'bread-native-speech' /run/reboot-required.pkgs 2>/dev/null || printf '%%s\n' bread-native-speech >> /run/reboot-required.pkgs
     echo 'REBOOT REQUIRED: native speech voices are refreshed when the audio server starts.'
 fi
 `, shq(w.ID))
@@ -449,8 +455,8 @@ fi
 	// live service still exist. Upgrades preserve the selected engine and voice.
 	c.fragment("prerm", fmt.Sprintf(`if [ -r /etc/sw-versions ] &&
    [ "$(awk 'NF { print $1 ":" $2 }' /etc/sw-versions)" = Braille_Reader:2.6.0_build5120 ] &&
-   [ -x /opt/lib/nls-speech/registry ]; then
-    /opt/lib/nls-speech/registry restore-engine '%s'
+   [ -x /opt/lib/bread-native-speech/registry ]; then
+    /opt/lib/bread-native-speech/registry restore-engine '%s'
 fi
 `, shq(w.ID)))
 	return nil
@@ -462,11 +468,19 @@ func finalizeSpeech(c *Ctx, n *yaml.Node) error {
 	if err := decodeWith(n, &w); err != nil {
 		return err
 	}
-	manifest := "opt/share/nls-speech/synthesizers/" + w.ID + ".conf"
-	if _, ok := c.Modes[manifest]; !ok {
-		if _, err := os.Stat(filepath.Join(c.PkgDir, filepath.FromSlash(manifest))); err != nil {
-			return fmt.Errorf("speech-provider: package must install /%s", manifest)
+	// The manifest must exist in exactly one of the bread-speech or older
+	// nls-speech directories.
+	found := 0
+	for _, dir := range []string{"bread-speech", "nls-speech"} {
+		manifest := "opt/share/" + dir + "/synthesizers/" + w.ID + ".conf"
+		if _, ok := c.Modes[manifest]; ok {
+			found++
+		} else if _, err := os.Stat(filepath.Join(c.PkgDir, filepath.FromSlash(manifest))); err == nil {
+			found++
 		}
+	}
+	if found != 1 {
+		return fmt.Errorf("speech-provider: package must install exactly one of /opt/share/bread-speech/synthesizers/%s.conf or /opt/share/nls-speech/synthesizers/%s.conf", w.ID, w.ID)
 	}
 	return nil
 }
