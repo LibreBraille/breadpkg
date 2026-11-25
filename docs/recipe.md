@@ -157,7 +157,7 @@ Registers a speech engine for Settings. Your package must install exactly one ma
   with: {id: pico, name: SVOX Pico}
 ```
 
-The package depends on bread-speech-runtime (>= 0.6-3) and suggests enhanced-speech-settings. breadpkg also adds the scripts that refresh the voice list. nls-speech and bread-native-speech each provide the runtime on their firmware. Add a checksums step if the engine verifies its files.
+The package depends on bread-speech-runtime (>= 0.6-3) and suggests enhanced-speech-settings. breadpkg also adds the scripts that refresh the voice list. No package is called bread-speech-runtime. It's a name that nls-speech provides on the NLS eReader and bread-native-speech provides on Braille Reader firmware, so opkg installs whichever one the reader's feed has. Add a checksums step if the engine verifies its files.
 
 ### target-selector
 
