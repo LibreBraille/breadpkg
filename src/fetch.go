@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -47,7 +48,11 @@ func download(rawURL, want string) ([]byte, error) {
 	}
 	var data []byte
 	if u.Scheme == "file" {
-		data, err = os.ReadFile(filepath.FromSlash(strings.TrimPrefix(u.Path, "/")))
+		p := u.Path
+		if runtime.GOOS == "windows" {
+			p = strings.TrimPrefix(p, "/") // file:///C:/dir/x becomes C:/dir/x
+		}
+		data, err = os.ReadFile(filepath.FromSlash(p))
 	} else {
 		client := &http.Client{Timeout: 5 * time.Minute}
 		var resp *http.Response
@@ -85,21 +90,31 @@ func FetchSources(r *Recipe, srcDir string) (map[string]string, error) {
 			return nil, err
 		}
 		got[s.URL] = sum(data)
+		dest := srcDir
+		if s.Dir != "" {
+			dest = filepath.Join(srcDir, filepath.FromSlash(s.Dir))
+			if err := os.MkdirAll(dest, 0o755); err != nil {
+				return nil, err
+			}
+		}
 		name := path.Base(strings.SplitN(s.URL, "?", 2)[0])
 		if strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".tgz") {
-			if err := extractTarGz(data, srcDir); err != nil {
+			if err := extractTarGz(data, dest, s.Strip); err != nil {
 				return nil, fmt.Errorf("%s: %w", s.URL, err)
 			}
 			continue
 		}
-		if err := os.WriteFile(filepath.Join(srcDir, name), data, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dest, name), data, 0o644); err != nil {
 			return nil, err
 		}
 	}
 	return got, nil
 }
 
-func extractTarGz(data []byte, dest string) error {
+// extractTarGz unpacks a tarball into dest. strip drops that many leading path
+// components from every entry, like tar --strip-components; entries with
+// nothing left are skipped.
+func extractTarGz(data []byte, dest string, strip int) error {
 	zr, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
 		return err
@@ -116,6 +131,13 @@ func extractTarGz(data []byte, dest string) error {
 		clean := path.Clean(h.Name)
 		if clean == "." {
 			continue
+		}
+		if strip > 0 {
+			parts := strings.Split(clean, "/")
+			if len(parts) <= strip {
+				continue
+			}
+			clean = path.Clean(strings.Join(parts[strip:], "/"))
 		}
 		if path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") {
 			return fmt.Errorf("unsafe path in archive: %s", h.Name)

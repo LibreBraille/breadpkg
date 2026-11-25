@@ -1,12 +1,15 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -643,6 +646,79 @@ func TestRecipeErrors(t *testing.T) {
 	}
 	if _, err := LoadRecipe(writeRecipe(t, base)); err != nil {
 		t.Errorf("valid recipe rejected: %v", err)
+	}
+}
+
+func TestSourceStrip(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, e := range []struct{ name, body string }{{"proj-1.0/", ""}, {"proj-1.0/lib/a.c", "a"}, {"top.txt", "t"}} {
+		h := &tar.Header{Name: e.name, Mode: 0o644, Size: int64(len(e.body)), Typeflag: tar.TypeReg}
+		if strings.HasSuffix(e.name, "/") {
+			h.Typeflag, h.Mode = tar.TypeDir, 0o755
+		}
+		tw.WriteHeader(h)
+		tw.Write([]byte(e.body))
+	}
+	tw.Close()
+	gz.Close()
+	dest := t.TempDir()
+	if err := extractTarGz(buf.Bytes(), dest, 1); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dest, "lib", "a.c")); err != nil || string(b) != "a" {
+		t.Errorf("strip 1 did not remove the top directory: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "top.txt")); err == nil {
+		t.Error("an entry with nothing left after stripping should be skipped")
+	}
+	plain := t.TempDir()
+	if err := extractTarGz(buf.Bytes(), plain, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(plain, "proj-1.0", "lib", "a.c")); err != nil {
+		t.Errorf("strip 0 must keep the layout: %v", err)
+	}
+}
+
+// TestSourceDirAndFileURL fetches two file:// tarballs into separate
+// directories, each with its top directory stripped.
+func TestSourceDirAndFileURL(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("BREADPKG_CACHE", cache)
+	mk := func(top, file, body string) (string, string) {
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		tw := tar.NewWriter(gz)
+		tw.WriteHeader(&tar.Header{Name: top + "/" + file, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg})
+		tw.Write([]byte(body))
+		tw.Close()
+		gz.Close()
+		p := filepath.Join(t.TempDir(), top+".tar.gz")
+		os.WriteFile(p, buf.Bytes(), 0o644)
+		u := url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(p), "/")}
+		return u.String(), sum(buf.Bytes())
+	}
+	u1, h1 := mk("glue-1.0", "build.sh", "one")
+	u2, h2 := mk("upstream-abc", "lib.c", "two")
+	r := &Recipe{Sources: []Source{
+		{URL: u1, SHA256: QuotedString(h1), Strip: 1, Dir: "glue"},
+		{URL: u2, SHA256: QuotedString(h2), Strip: 1, Dir: "upstream"}}}
+	src := t.TempDir()
+	if _, err := FetchSources(r, src); err != nil {
+		t.Fatal(err)
+	}
+	for file, want := range map[string]string{"glue/build.sh": "one", "upstream/lib.c": "two"} {
+		if b, err := os.ReadFile(filepath.Join(src, filepath.FromSlash(file))); err != nil || string(b) != want {
+			t.Errorf("%s = %q, %v", file, b, err)
+		}
+	}
+	for _, bad := range []string{"/abs", "../up", "a/../b", "."} {
+		_, err := LoadRecipe(writeRecipe(t, base+"sources:\n  - url: https://example.com/x.tar.gz\n    sha256: \"\"\n    dir: "+bad+"\n"))
+		if err == nil || !strings.Contains(err.Error(), "dir") {
+			t.Errorf("dir %q: err = %v", bad, err)
+		}
 	}
 }
 

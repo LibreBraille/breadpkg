@@ -65,6 +65,19 @@ sources:
     sha256: ""
 ```
 
+Archives unpack as they are, so a GitHub archive lands in a directory such as svox-pico-422a3bb.... Add strip: 1 to drop that top directory, like tar --strip-components, so $srcdir holds the project's files directly:
+
+```yaml
+sources:
+  - url: https://github.com/jpwhiting/svox-pico/archive/422a3bb69d5f49f9f791b73d72ea7d8aff78d150.tar.gz
+    sha256: ""
+    strip: 1
+```
+
+With more than one source, add dir to unpack each into its own directory under $srcdir, such as dir: svox-pico. A url can also be file:///path, which is how you build against a tarball you haven't published yet.
+
+Pin a commit or a release, and treat the hash as the pin. A tag alone can be moved.
+
 Run breadpkg checksum to fill in the hashes. The first time you build, breadpkg caches each download by hash, so later builds work offline.
 
 ## Pipeline

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -55,6 +56,8 @@ type Package struct {
 type Source struct {
 	URL    string       `yaml:"url"`
 	SHA256 QuotedString `yaml:"sha256"`
+	Strip  int          `yaml:"strip"`
+	Dir    string       `yaml:"dir"`
 }
 
 type Step struct {
@@ -155,6 +158,12 @@ func (r *Recipe) Validate() error {
 	for i, s := range r.Sources {
 		if s.URL == "" {
 			return fmt.Errorf("source %d needs a url", i+1)
+		}
+		if s.Strip < 0 {
+			return fmt.Errorf("source %d: strip cannot be negative", i+1)
+		}
+		if s.Dir != "" && (path.IsAbs(s.Dir) || path.Clean(s.Dir) != s.Dir || s.Dir == "." || strings.HasPrefix(s.Dir, "../") || s.Dir == "..") {
+			return fmt.Errorf("source %d: dir must be a plain relative path such as svox-pico", i+1)
 		}
 	}
 	for _, steps := range [][]Step{r.Pipeline, r.Test} {
