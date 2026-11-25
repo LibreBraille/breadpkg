@@ -77,6 +77,28 @@ func LintFile(file string, opt LintOptions) ([]string, error) {
 		}
 	}
 
+	if cf := ipk.controlFile("conffiles"); cf != nil {
+		data := map[string]File{}
+		for _, f := range ipk.Data {
+			data[strings.TrimPrefix(f.Name, "./")] = f
+		}
+		for _, line := range strings.Split(string(cf.Data), "\n") {
+			c := strings.TrimSpace(line)
+			if c == "" {
+				continue
+			}
+			f, ok := data[strings.TrimPrefix(c, "/")]
+			switch {
+			case !strings.HasPrefix(c, "/"):
+				add("conffile %s is not an absolute path", c)
+			case !ok:
+				add("conffile %s is not in the package", c)
+			case f.Link != "":
+				add("conffile %s is a symlink", c)
+			}
+		}
+	}
+
 	if opt.Targets != nil {
 		var names []string
 		if v := FieldValue(fields, "Bread-Targets"); v != "" {

@@ -200,6 +200,46 @@ func TestRebootMarkerAlone(t *testing.T) {
 	}
 }
 
+func TestConffiles(t *testing.T) {
+	dir := copyRecipe(t, "boot-hook")
+	edit(t, dir, "license: MIT", "license: MIT\n  conffiles: [/opt/lib/boot-hook/boot-hook.sh, /etc/init.d/S61boot-hook]")
+	out, ipk := buildDir(t, dir)
+	if got := string(ipk.controlFile("conffiles").Data); got != "/opt/lib/boot-hook/boot-hook.sh\n/etc/init.d/S61boot-hook\n" {
+		t.Errorf("conffiles = %q", got)
+	}
+	if problems, _ := LintFile(out, LintOptions{}); len(problems) > 0 {
+		t.Errorf("lint: %v", problems)
+	}
+
+	for name, c := range map[string]struct{ list, want string }{
+		"missing": {"[/opt/etc/nope.conf]", "/opt/etc/nope.conf is not in the package"},
+		"symlink": {"[/opt/bin/boot-hook]", "is a symlink"},
+	} {
+		dir := copyRecipe(t, "boot-hook")
+		edit(t, dir, "license: MIT", "license: MIT\n  conffiles: "+c.list)
+		t.Run(name, func(t *testing.T) { buildFails(t, dir, c.want) })
+	}
+}
+
+func TestSubpackageConffiles(t *testing.T) {
+	dir := copyRecipe(t, "multi")
+	edit(t, dir, "    pipeline:", "    conffiles: [/opt/share/doc/hello/README.txt]\n    pipeline:")
+	outputs, err := Build(dir, buildOpts(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []bool{false, true} {
+		data, _ := os.ReadFile(outputs[i])
+		ipk, err := ParseIPK(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ipk.controlFile("conffiles") != nil; got != want {
+			t.Errorf("%s has conffiles = %v, want %v", filepath.Base(outputs[i]), got, want)
+		}
+	}
+}
+
 func TestMenuEntry(t *testing.T) {
 	dir := copyRecipe(t, "braille-shell")
 	edit(t, dir, "entry: false", "entry: true")
@@ -616,6 +656,18 @@ func TestLintProblems(t *testing.T) {
 	}
 	joined := strings.Join(problems, "\n")
 	contains(t, "lint output", joined, "Architecture", "no License", "postinst is not executable", "postinst must start")
+	ipk, _ = WriteIPK([]File{
+		{Name: "control", Mode: 0o644, Data: []byte("Package: conf\nVersion: 1\nArchitecture: all\nLicense: MIT\n")},
+		{Name: "conffiles", Mode: 0o644, Data: []byte("/opt/etc/conf.conf\n/opt/etc/missing.conf\nopt/etc/relative.conf\n")}},
+		[]File{{Name: "opt/etc/conf.conf", Mode: 0o644, Data: []byte("x")}})
+	file = filepath.Join(t.TempDir(), "conf.ipk")
+	os.WriteFile(file, ipk, 0o644)
+	problems, _ = LintFile(file, LintOptions{})
+	joined = strings.Join(problems, "\n")
+	contains(t, "conffiles lint", joined, "/opt/etc/missing.conf is not in the package", "opt/etc/relative.conf is not an absolute path")
+	if strings.Contains(joined, "conf.conf is") {
+		t.Errorf("lint rejected a valid conffile:\n%s", joined)
+	}
 	// Files may live anywhere on the reader.
 	if strings.Contains(joined, "usr/bin/tool") {
 		t.Errorf("lint should not object to /usr/bin/tool:\n%s", joined)
@@ -668,15 +720,18 @@ const base = `package:
 
 func TestRecipeErrors(t *testing.T) {
 	for name, c := range map[string]struct{ yaml, want string }{
-		"unquoted version": {strings.Replace(base, `"1.0-1"`, "1.0", 1), "quoted"},
-		"unknown field":    {base + "bogus: 1\n", "bogus"},
-		"missing license":  {strings.Replace(base, "license: MIT", "license: ''", 1), "license"},
-		"bad arch":         {strings.Replace(base, "armv7-3.2", "x86", 1), "arch"},
-		"entware w/o libc": {strings.Replace(base, "arch: armv7-3.2", "arch: armv7-3.2\n  abi: entware", 1), "libc"},
-		"firmware w/ libc": {strings.Replace(base, "arch: armv7-3.2", "arch: armv7-3.2\n  abi: firmware\n  depends: [libc]", 1), "libc"},
-		"unknown step":     {base + "pipeline:\n  - uses: nope\n", "no step called"},
-		"both runs & uses": {base + "pipeline:\n  - runs: x\n    uses: install\n", "and not both"},
-		"bad depend":       {strings.Replace(base, "arch: armv7-3.2", "arch: armv7-3.2\n  depends: ['a >> ']", 1), "dependency"},
+		"unquoted version":  {strings.Replace(base, `"1.0-1"`, "1.0", 1), "quoted"},
+		"unknown field":     {base + "bogus: 1\n", "bogus"},
+		"missing license":   {strings.Replace(base, "license: MIT", "license: ''", 1), "license"},
+		"bad arch":          {strings.Replace(base, "armv7-3.2", "x86", 1), "arch"},
+		"entware w/o libc":  {strings.Replace(base, "arch: armv7-3.2", "arch: armv7-3.2\n  abi: entware", 1), "libc"},
+		"firmware w/ libc":  {strings.Replace(base, "arch: armv7-3.2", "arch: armv7-3.2\n  abi: firmware\n  depends: [libc]", 1), "libc"},
+		"unknown step":      {base + "pipeline:\n  - uses: nope\n", "no step called"},
+		"both runs & uses":  {base + "pipeline:\n  - runs: x\n    uses: install\n", "and not both"},
+		"bad depend":        {strings.Replace(base, "arch: armv7-3.2", "arch: armv7-3.2\n  depends: ['a >> ']", 1), "dependency"},
+		"relative conffile": {strings.Replace(base, "arch: armv7-3.2", "arch: armv7-3.2\n  conffiles: [opt/etc/a.conf]", 1), "absolute path"},
+		"unclean conffile":  {strings.Replace(base, "arch: armv7-3.2", "arch: armv7-3.2\n  conffiles: [/opt/etc/../a.conf]", 1), "absolute path"},
+		"twice conffile":    {strings.Replace(base, "arch: armv7-3.2", "arch: armv7-3.2\n  conffiles: [/a.conf, /a.conf]", 1), "listed twice"},
 	} {
 		_, err := LoadRecipe(writeRecipe(t, c.yaml))
 		if err == nil || !strings.Contains(err.Error(), c.want) {

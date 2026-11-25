@@ -46,6 +46,7 @@ breadpkg rejects fields it doesn't know, so a typo is an error, not a silent no-
 | license | An SPDX identifier, such as MIT. |
 | url | Optional. The project's home page. |
 | reboot-required | true adds Reboot-Required: yes, and makes postinst and prerm flag that a reboot is needed. See [Scripts](#scripts). |
+| conffiles | Optional. A list of absolute paths, such as /opt/etc/hello.conf, that the package installs and the user may edit. opkg keeps a user's changes on upgrade instead of overwriting them. Each must be a regular file in the package. |
 | depends | A list like "bread-app-runtime >= 0.2-5". Operators are <<, <=, =, >= and >>. |
 | suggests | Optional. A list written like depends. opkg shows them but doesn't install them. |
 | provides, replaces, conflicts | Optional. Lists of package names, for the control fields of the same name. A package can't name itself. |
@@ -179,6 +180,8 @@ To run your own commands at install time, put preinst, postinst, prerm or postrm
 
 With reboot-required: true, postinst and prerm end by touching /run/reboot-required, adding the package name to /run/reboot-required.pkgs, and printing a REBOOT REQUIRED line. Don't write this yourself. prerm still skips it on upgrade, because the new version's postinst marks the reboot. If your script exits early, for example with exit 0 when a check fails, the reboot isn't marked.
 
+A checksums step lists every regular file, conffiles included. If your package verifies itself, skip conffiles in the verifier, or a user's edit will look like a changed file.
+
 ## Test
 
 Test steps run after the build, on your machine, with $pkgdir set. They can't run ARM programs.
@@ -190,7 +193,7 @@ test:
 
 ## Subpackages
 
-One recipe can produce more than one package. Each subpackage has its own pipeline and its own scripts, named NAME.postinst and so on. It inherits everything else from the main package.
+One recipe can produce more than one package. Each subpackage has its own pipeline, its own conffiles and its own scripts, named NAME.postinst and so on. It inherits everything else from the main package, except reboot-required.
 
 ```yaml
 subpackages:

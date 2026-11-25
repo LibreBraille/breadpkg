@@ -81,7 +81,7 @@ func Build(dir string, opt BuildOptions) ([]string, error) {
 		p.Name = s.Name
 		p.Description = firstNonEmpty(s.Description, r.Package.Description)
 		p.Section = firstNonEmpty(s.Section, r.Package.Section)
-		p.Depends, p.RebootRequired = s.Depends, false
+		p.Depends, p.RebootRequired, p.Conffiles = s.Depends, false, s.Conffiles
 		p.Suggests, p.Provides, p.Replaces, p.Conflicts = nil, nil, nil, nil
 		units = append(units, &unit{pkg: p, pipeline: s.Pipeline, prefix: s.Name + "."})
 	}
@@ -248,6 +248,24 @@ echo 'REBOOT REQUIRED: restart the reader to finish %[2]s %[1]s.'
 `, pkg, verb)
 }
 
+// checkConffilesStaged checks that each conffile is a regular file in the package.
+func checkConffilesStaged(list []string, files []File) error {
+	staged := map[string]File{}
+	for _, f := range files {
+		staged[f.Name] = f
+	}
+	for _, c := range list {
+		f, ok := staged[strings.TrimPrefix(c, "/")]
+		if !ok {
+			return fmt.Errorf("conffiles: %s is not in the package. Install it with a step, or remove it from conffiles", c)
+		}
+		if f.Link != "" {
+			return fmt.Errorf("conffiles: %s is a symlink. List the file it points to instead", c)
+		}
+	}
+	return nil
+}
+
 const header = "#!/bin/sh\nset -eu\n" + skipOffline
 
 // assemble builds one package's control and data archives from its staged tree.
@@ -297,6 +315,12 @@ func assemble(r *Recipe, u *unit, t *Targets) ([]byte, *Record, error) {
 	field("Description", formatDescription(p.Description))
 	field("Installed-Size", fmt.Sprint(installed))
 	control := []File{{Name: "control", Mode: 0o644, Data: []byte(b.String())}}
+	if len(p.Conffiles) > 0 {
+		if err := checkConffilesStaged(p.Conffiles, files); err != nil {
+			return nil, nil, err
+		}
+		control = append(control, File{Name: "conffiles", Mode: 0o644, Data: []byte(strings.Join(p.Conffiles, "\n") + "\n")})
+	}
 
 	if err := t.CheckPackage(p.Name, p.Targets, p.Policy, ParseControl(b.String())); err != nil {
 		return nil, nil, err

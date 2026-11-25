@@ -48,6 +48,7 @@ type Package struct {
 	License        string       `yaml:"license"`
 	URL            string       `yaml:"url"`
 	RebootRequired bool         `yaml:"reboot-required"`
+	Conffiles      []string     `yaml:"conffiles"`
 	Depends        []string     `yaml:"depends"`
 	Suggests       []string     `yaml:"suggests"`
 	Provides       []string     `yaml:"provides"`
@@ -76,6 +77,7 @@ type Subpackage struct {
 	Description string   `yaml:"description"`
 	Section     string   `yaml:"section"`
 	Depends     []string `yaml:"depends"`
+	Conffiles   []string `yaml:"conffiles"`
 	Pipeline    []Step   `yaml:"pipeline"`
 }
 
@@ -181,6 +183,9 @@ func (r *Recipe) Validate() error {
 			}
 		}
 	}
+	if err := checkConffiles(p.Conffiles); err != nil {
+		return err
+	}
 	if p.Source != "" && !sourceURLPattern.MatchString(p.Source) {
 		return fmt.Errorf("source must be an https:// URL with no spaces, not %q", p.Source)
 	}
@@ -209,9 +214,27 @@ func (r *Recipe) Validate() error {
 		if err := checkDepends(s.Depends); err != nil {
 			return err
 		}
+		if err := checkConffiles(s.Conffiles); err != nil {
+			return fmt.Errorf("subpackage %s: %w", s.Name, err)
+		}
 		if err := checkSteps(s.Pipeline); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// checkConffiles checks that each conffile is a clean absolute path, listed once.
+func checkConffiles(list []string) error {
+	seen := map[string]bool{}
+	for _, c := range list {
+		if !path.IsAbs(c) || path.Clean(c) != c || c == "/" || strings.ContainsAny(c, " \t\n") {
+			return fmt.Errorf("conffiles: %q must be an absolute path on the reader with no spaces, such as /opt/etc/hello.conf", c)
+		}
+		if seen[c] {
+			return fmt.Errorf("conffiles: %s is listed twice", c)
+		}
+		seen[c] = true
 	}
 	return nil
 }
