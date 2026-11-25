@@ -82,6 +82,7 @@ func Build(dir string, opt BuildOptions) ([]string, error) {
 		p.Description = firstNonEmpty(s.Description, r.Package.Description)
 		p.Section = firstNonEmpty(s.Section, r.Package.Section)
 		p.Depends, p.RebootRequired = s.Depends, false
+		p.Suggests, p.Provides, p.Replaces, p.Conflicts = nil, nil, nil, nil
 		units = append(units, &unit{pkg: p, pipeline: s.Pipeline, prefix: s.Name + "."})
 	}
 	for _, u := range units {
@@ -258,6 +259,15 @@ func assemble(r *Recipe, u *unit, t *Targets) ([]byte, *Record, error) {
 	field("Priority", "optional")
 	field("Maintainer", p.Maintainer)
 	field("Depends", strings.Join(depends, ", "))
+	var suggests []string
+	for _, d := range append(append([]string(nil), p.Suggests...), c.Suggests...) {
+		suggests = append(suggests, FormatDepend(d))
+	}
+	field("Suggests", strings.Join(suggests, ", "))
+	field("Provides", strings.Join(p.Provides, ", "))
+	field("Replaces", formatRelations(p.Replaces))
+	field("Conflicts", formatRelations(p.Conflicts))
+	field("Source", p.Source)
 	field("License", p.License)
 	field("URL", p.URL)
 	if p.RebootRequired {

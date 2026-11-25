@@ -49,6 +49,11 @@ type Package struct {
 	URL            string       `yaml:"url"`
 	RebootRequired bool         `yaml:"reboot-required"`
 	Depends        []string     `yaml:"depends"`
+	Suggests       []string     `yaml:"suggests"`
+	Provides       []string     `yaml:"provides"`
+	Replaces       []string     `yaml:"replaces"`
+	Conflicts      []string     `yaml:"conflicts"`
+	Source         string       `yaml:"source"`
 	Targets        []string     `yaml:"targets"`
 	Policy         string       `yaml:"policy"`
 }
@@ -75,9 +80,10 @@ type Subpackage struct {
 }
 
 var (
-	namePattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9+_.-]*$`)
-	versionPattern = regexp.MustCompile(`^[0-9][A-Za-z0-9.+~_]*(-[A-Za-z0-9.+~_]+)?$`)
-	dependPattern  = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9+_.-]*)(?:\s*(<<|<=|=|>=|>>)\s*(\S+))?$`)
+	namePattern      = regexp.MustCompile(`^[a-z0-9][a-z0-9+_.-]*$`)
+	versionPattern   = regexp.MustCompile(`^[0-9][A-Za-z0-9.+~_]*(-[A-Za-z0-9.+~_]+)?$`)
+	sourceURLPattern = regexp.MustCompile(`^https://[A-Za-z0-9.-]+/[^\s\x00-\x1f]+$`)
+	dependPattern    = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9+_.-]*)(?:\s*(<<|<=|=|>=|>>)\s*(\S+))?$`)
 )
 
 func decodeStrict(data []byte, out any) error {
@@ -154,6 +160,29 @@ func (r *Recipe) Validate() error {
 		if hasDepend(p.Depends, "libc") {
 			return errors.New("abi firmware means the program uses the reader's own libraries, so remove libc from depends (or use abi entware)")
 		}
+	}
+	if err := checkDepends(p.Suggests); err != nil {
+		return err
+	}
+	for _, v := range p.Provides {
+		if !namePattern.MatchString(v) || v == p.Name {
+			return fmt.Errorf("provides: %q is not a valid package name, or names this package itself", v)
+		}
+	}
+	// replaces and conflicts may carry a version, like depends: "nls-speech <= 0.5-2".
+	for _, rel := range []struct {
+		name string
+		list []string
+	}{{"replaces", p.Replaces}, {"conflicts", p.Conflicts}} {
+		for _, v := range rel.list {
+			name, _, _, err := ParseDepend(v)
+			if err != nil || !namePattern.MatchString(name) || name == p.Name {
+				return fmt.Errorf("%s: %q is not a valid package name or version constraint, or names this package itself", rel.name, v)
+			}
+		}
+	}
+	if p.Source != "" && !sourceURLPattern.MatchString(p.Source) {
+		return fmt.Errorf("source must be an https:// URL with no spaces, not %q", p.Source)
 	}
 	for i, s := range r.Sources {
 		if s.URL == "" {
@@ -238,6 +267,15 @@ func hasDepend(list []string, name string) bool {
 		}
 	}
 	return false
+}
+
+// formatRelations renders a list of relations as one control-field value.
+func formatRelations(list []string) string {
+	out := make([]string, len(list))
+	for i, d := range list {
+		out[i] = FormatDepend(d)
+	}
+	return strings.Join(out, ", ")
 }
 
 // FormatDepend renders a dependency the way opkg reads it: name (>= ver).

@@ -47,6 +47,9 @@ breadpkg rejects fields it doesn't know, so a typo is an error, not a silent no-
 | url | Optional. The project's home page. |
 | reboot-required | true adds Reboot-Required: yes. |
 | depends | A list like "bread-app-runtime >= 0.2-5". Operators are <<, <=, =, >= and >>. |
+| suggests | Optional. A list written like depends. opkg shows them but doesn't install them. |
+| provides, replaces, conflicts | Optional. Lists of package names, for the control fields of the same name. A package can't name itself. |
+| source | Optional. An https URL for the package's corresponding source, written to the Source field. Use it when the package ships GPL or LGPL code. |
 | targets | Required. The firmware the package supports, from the target list. Run breadpkg targets to see them. The package refuses to install on any other firmware. |
 | policy | Optional. Use it when the package only works on certain hardware, such as nls or mantis. breadpkg then rejects a target that is wider. See [Targets or policy?](targets.md#targets-or-policy). |
 

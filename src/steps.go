@@ -20,16 +20,17 @@ import (
 
 // Ctx is what a step sees while one package is being assembled.
 type Ctx struct {
-	Recipe  *Recipe
-	Pkg     string            // package being built (main or a subpackage)
-	WorkDir string            // the recipe directory
-	SrcDir  string            // fetched sources
-	PkgDir  string            // staging root
-	Modes   map[string]int64  // explicit modes, keyed by package path without a leading slash
-	Links   map[string]string // symlinks, same keys, to their targets
-	Targets *Targets          // the targets list
-	Depends []string          // dependencies added by steps
-	Scripts map[string]*Parts // maintainer-script fragments
+	Recipe   *Recipe
+	Pkg      string            // package being built (main or a subpackage)
+	WorkDir  string            // the recipe directory
+	SrcDir   string            // fetched sources
+	PkgDir   string            // staging root
+	Modes    map[string]int64  // explicit modes, keyed by package path without a leading slash
+	Links    map[string]string // symlinks, same keys, to their targets
+	Targets  *Targets          // the targets list
+	Depends  []string          // dependencies added by steps
+	Suggests []string          // suggestions added by steps
+	Scripts  map[string]*Parts // maintainer-script fragments
 }
 
 // Parts holds the fragments a step contributes to one maintainer script.
@@ -50,6 +51,14 @@ func (c *Ctx) addDepend(d string) {
 		return
 	}
 	c.Depends = append(c.Depends, d)
+}
+
+func (c *Ctx) addSuggest(d string) {
+	name, _, _, _ := ParseDepend(d)
+	if hasDepend(c.Suggests, name) || hasDepend(c.Recipe.Package.Suggests, name) {
+		return
+	}
+	c.Suggests = append(c.Suggests, d)
 }
 
 func (c *Ctx) expand(s string) string {

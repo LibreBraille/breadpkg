@@ -649,6 +649,51 @@ func TestRecipeErrors(t *testing.T) {
 	}
 }
 
+func TestRelationFields(t *testing.T) {
+	dir := copyRecipe(t, "multi")
+	edit(t, dir, "  targets: [braille-reader-2.6.0]", "  targets: [braille-reader-2.6.0]\n"+
+		"  suggests: [hello-extras >= 1.0-1]\n  provides: [greeter, hello-core]\n  replaces: [hello-old <= 0.5-2]\n"+
+		"  conflicts: [hello-legacy]\n  source: https://example.com/sources/hello-0.1-1.tar.gz")
+	outputs, err := Build(dir, buildOpts(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var main, docs *IPK
+	for _, o := range outputs {
+		data, _ := os.ReadFile(o)
+		ipk, err := ParseIPK(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(filepath.Base(o), "hello-docs") {
+			docs = ipk
+		} else {
+			main = ipk
+		}
+	}
+	contains(t, "control", string(main.controlFile("control").Data),
+		"Suggests: hello-extras (>= 1.0-1)\n", "Provides: greeter, hello-core\n", "Replaces: hello-old (<= 0.5-2)\n",
+		"Conflicts: hello-legacy\n", "Source: https://example.com/sources/hello-0.1-1.tar.gz\n")
+	for _, f := range []string{"Suggests", "Provides", "Replaces", "Conflicts"} {
+		if strings.Contains(string(docs.controlFile("control").Data), f+":") {
+			t.Errorf("subpackage inherited %s", f)
+		}
+	}
+}
+
+func TestRelationErrors(t *testing.T) {
+	for name, c := range map[string]struct{ extra, want string }{
+		"provides itself": {"  provides: [demo]\n", "provides"},
+		"bad conflicts":   {"  conflicts: ['Bad Name']\n", "conflicts"},
+		"http source":     {"  source: http://example.com/x.tar.gz\n", "https://"},
+	} {
+		_, err := LoadRecipe(writeRecipe(t, base+c.extra))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", name, err, c.want)
+		}
+	}
+}
+
 func TestSourceStrip(t *testing.T) {
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
