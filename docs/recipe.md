@@ -45,7 +45,7 @@ breadpkg rejects fields it doesn't know, so a typo is an error, not a silent no-
 | maintainer | Name and email. |
 | license | An SPDX identifier, such as MIT. |
 | url | Optional. The project's home page. |
-| reboot-required | true adds Reboot-Required: yes. |
+| reboot-required | true adds Reboot-Required: yes, and makes postinst and prerm flag that a reboot is needed. See [Scripts](#scripts). |
 | depends | A list like "bread-app-runtime >= 0.2-5". Operators are <<, <=, =, >= and >>. |
 | suggests | Optional. A list written like depends. opkg shows them but doesn't install them. |
 | provides, replaces, conflicts | Optional. Lists of package names, for the control fields of the same name. A package can't name itself. |
@@ -176,6 +176,8 @@ To run your own commands at install time, put preinst, postinst, prerm or postrm
 - postinst runs the steps' commands, such as the menu sync, then yours.
 - prerm does nothing on upgrade. Otherwise it runs yours, then the steps' cleanup.
 - postrm runs the steps' commands, then yours.
+
+With reboot-required: true, postinst and prerm end by touching /run/reboot-required, adding the package name to /run/reboot-required.pkgs, and printing a REBOOT REQUIRED line. Don't write this yourself. prerm still skips it on upgrade, because the new version's postinst marks the reboot. If your script exits early, for example with exit 0 when a check fails, the reboot isn't marked.
 
 ## Test
 

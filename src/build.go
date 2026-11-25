@@ -229,6 +229,25 @@ func ensureNewline(s string) string {
 	return s
 }
 
+// rebootMarker returns the script block that flags a pending reboot. It touches
+// /run/reboot-required, adds the package to /run/reboot-required.pkgs and prints
+// a notice. It refuses to write through a symlinked marker.
+func rebootMarker(pkg, script string) string {
+	verb := "installing"
+	if script == "prerm" {
+		verb = "removing"
+	}
+	return fmt.Sprintf(`if [ -L /run/reboot-required ] || [ -L /run/reboot-required.pkgs ]; then
+    echo 'Refusing to write a symlinked reboot marker in /run.' >&2
+else
+    mkdir -p /run
+    touch /run/reboot-required
+    grep -Fqx '%[1]s' /run/reboot-required.pkgs 2>/dev/null || printf '%%s\n' '%[1]s' >> /run/reboot-required.pkgs
+fi
+echo 'REBOOT REQUIRED: restart the reader to finish %[2]s %[1]s.'
+`, pkg, verb)
+}
+
 const header = "#!/bin/sh\nset -eu\n" + skipOffline
 
 // assemble builds one package's control and data archives from its staged tree.
@@ -307,7 +326,11 @@ func assemble(r *Recipe, u *unit, t *Targets) ([]byte, *Record, error) {
 		if sp := c.Scripts[name]; sp != nil {
 			frags = sp.Fragments
 		}
-		if user == nil && len(frags) == 0 {
+		marker := ""
+		if p.RebootRequired && (name == "postinst" || name == "prerm") {
+			marker = rebootMarker(p.Name, name)
+		}
+		if user == nil && len(frags) == 0 && marker == "" {
 			continue
 		}
 		own := ensureNewline(string(stripShebang(user)))
@@ -324,6 +347,7 @@ func assemble(r *Recipe, u *unit, t *Targets) ([]byte, *Record, error) {
 			}
 			body += own
 		}
+		body += marker
 		control = append(control, File{Name: name, Mode: 0o755, Data: []byte(header + body)})
 	}
 

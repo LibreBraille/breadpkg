@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -157,18 +158,45 @@ func TestBuildBrailleShell(t *testing.T) {
 	post := script(t, ipk, "postinst")
 	if !strings.HasPrefix(post, header) ||
 		!strings.Contains(post, "/bin/sh /opt/lib/bread-menuext/bread-menu sync --require braille_shell") ||
-		!strings.HasSuffix(post, "/opt/etc/init.d/S80braille-shell start\n") {
+		!strings.HasSuffix(post, "echo 'REBOOT REQUIRED: restart the reader to finish installing braille-shell.'\n") {
 		t.Errorf("postinst:\n%s", post)
 	}
+	// reboot-required: true marks the reboot after the package's own commands.
+	if a, b := strings.Index(post, "S80braille-shell start"), strings.Index(post, "touch /run/reboot-required"); !(a > 0 && b > a) {
+		t.Errorf("postinst marks the reboot before its own commands (start %d, marker %d):\n%s", a, b, post)
+	}
+	contains(t, "postinst", post, `printf '%s\n' 'braille-shell' >> /run/reboot-required.pkgs`, "[ -L /run/reboot-required ]")
 	prerm := script(t, ipk, "prerm")
 	i, j, k := strings.Index(prerm, "upgrade) exit 0"), strings.Index(prerm, "S80braille-shell stop"), strings.Index(prerm, `mv -f "$conf" "$conf.removing"`)
-	if !(i > 0 && j > i && k > j) {
-		t.Errorf("prerm order is wrong (upgrade %d, stop %d, removal %d):\n%s", i, j, k, prerm)
+	m := strings.Index(prerm, "finish removing braille-shell")
+	if !(i > 0 && j > i && k > j && m > k) {
+		t.Errorf("prerm order is wrong (upgrade %d, stop %d, removal %d, reboot %d):\n%s", i, j, k, m, prerm)
 	}
 	contains(t, "preinst", script(t, ipk, "preinst"),
 		"*/Braille_Reader/2.6.0_build5120|_NLSBR20/NLS_eReader/3.0.1_build3486|_NLSBR20/NLS_eReader/3.1.0_build4432")
 	if ipk.controlFile("postrm") != nil {
 		t.Error("braille-shell has no postrm")
+	}
+}
+
+// A package that needs a reboot but has no scripts of its own still gets the marker.
+func TestRebootMarkerAlone(t *testing.T) {
+	dir := copyRecipe(t, "boot-hook")
+	edit(t, dir, "license: MIT", "license: MIT\n  reboot-required: true")
+	_, ipk := buildDir(t, dir)
+	contains(t, "postinst", script(t, ipk, "postinst"), "finish installing boot-hook")
+	prerm := script(t, ipk, "prerm")
+	contains(t, "prerm", prerm, "upgrade) exit 0", "finish removing boot-hook")
+	for _, s := range []string{"postinst", "prerm"} {
+		if out, err := exec.Command("sh", "-n", "-c", script(t, ipk, s)).CombinedOutput(); err != nil {
+			t.Errorf("%s does not parse: %v\n%s", s, err, out)
+		}
+	}
+	if ipk.controlFile("postrm") != nil {
+		t.Error("the reboot marker belongs in postinst and prerm only")
+	}
+	if ipk.controlFile("conffiles") != nil {
+		t.Error("boot-hook has no conffiles")
 	}
 }
 
