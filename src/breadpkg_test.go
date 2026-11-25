@@ -580,6 +580,30 @@ func TestFeed(t *testing.T) {
 	}
 }
 
+func TestFeedVirtualDepends(t *testing.T) {
+	feed := filepath.Join(t.TempDir(), "Packages")
+	os.WriteFile(feed, []byte("Package: nls-speech\nVersion: 0.6-7\nProvides: bread-speech-runtime\n\n"+
+		"Package: bread-speech-common\nVersion: 0.6-4\n"), 0o644)
+	idx, err := loadFeeds([]string{feed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, op, version string
+		want              bool
+	}{
+		{"bread-speech-runtime", "", "", true},
+		{"bread-speech-runtime", ">=", "0.6-3", true},
+		{"bread-speech-runtime", ">=", "0.7-1", false},
+		{"bread-speech-common", ">=", "0.6-4", true},
+		{"bread-speech-common", ">>", "0.6-4", false},
+	} {
+		if got := idx.provides(c.name, c.op, c.version); got != c.want {
+			t.Errorf("provides(%s %s %s) = %v, want %v", c.name, c.op, c.version, got, c.want)
+		}
+	}
+}
+
 func TestIndexAndFeedLint(t *testing.T) {
 	out, _ := build(t, "braille-shell")
 	feed := filepath.Dir(out)

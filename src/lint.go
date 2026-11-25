@@ -210,13 +210,13 @@ func (f *feedIndex) provides(name, op, version string) bool {
 			return true
 		}
 	}
-	if op == "" {
-		for _, entries := range f.byName {
-			for _, e := range entries {
-				for _, p := range e.provides {
-					if p == name {
-						return true
-					}
+	// A virtual name, like bread-speech-runtime, has no version of its own.
+	// opkg compares a versioned dependency on it with the provider's version.
+	for _, entries := range f.byName {
+		for _, e := range entries {
+			for _, p := range e.provides {
+				if p == name && (op == "" || satisfies(e.version, op, version)) {
+					return true
 				}
 			}
 		}
