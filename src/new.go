@@ -451,7 +451,7 @@ func (pl *plan) fromTemplate(kind string, pr *prompter) error {
 func (pl *plan) chooseReaders(t *Targets, pr *prompter, out io.Writer) error {
 	if t == nil {
 		pl.targets = []string{"braille-reader-2.6.0", "nls-ereader-3.0.1", "nls-ereader-3.1.0"}
-		fmt.Fprintln(out, "I did not find targets.json, so I listed the usual firmware targets. Pass -targets to choose from the real list.")
+		fmt.Fprintln(out, "I did not find a targets list, so I listed the usual firmware targets. Pass -targets to choose from the real list.")
 		return nil
 	}
 	var names []string
@@ -493,7 +493,7 @@ func (pl *plan) chooseReaders(t *Targets, pr *prompter, out io.Writer) error {
 		labels = append(labels, fmt.Sprintf("%s: %s", n, tg.Description))
 	}
 	if len(candidates) == 0 {
-		return fmt.Errorf("no target in targets.json fits the policy %s. Add a target for those readers first", pl.policy)
+		return fmt.Errorf("no target fits the policy %s. Add a target for those readers first", pl.policy)
 	}
 	var defaults []int
 	for i := range candidates {

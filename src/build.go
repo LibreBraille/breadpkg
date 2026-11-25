@@ -161,7 +161,7 @@ func loadTargetsFor(r *Recipe, file string) (*Targets, string, error) {
 	}
 	for _, n := range r.Package.Targets {
 		if _, ok := t.Targets[n]; !ok {
-			return nil, "", fmt.Errorf("the target %q is not in targets.json. The targets are: %s", n, strings.Join(sortedKeys(t.Targets), ", "))
+			return nil, "", fmt.Errorf("the target %q is not a known target. The targets are: %s", n, strings.Join(sortedKeys(t.Targets), ", "))
 		}
 	}
 	return t, sum(data), nil

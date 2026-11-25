@@ -56,7 +56,7 @@ func run(args []string) error {
 	out := fs.String("o", "", "output directory (build) or file (stamp)")
 	noTest := fs.Bool("no-test", false, "skip the test steps")
 	forTargets := fs.String("for", "", "comma-separated target names (stamp)")
-	policy := fs.String("policy", "", "policy name from targets.json (stamp)")
+	policy := fs.String("policy", "", "policy name from the targets list (stamp)")
 	kind := fs.String("type", "", "package type for new: script, app, boot-hook or speech-engine")
 	sourceURL := fs.String("url", "", "a source tarball to build from (new)")
 	yes := fs.Bool("yes", false, "new: accept the defaults without asking")

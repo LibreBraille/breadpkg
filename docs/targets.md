@@ -1,8 +1,15 @@
 # Targets and policy
 
-Packages say which firmware they support by naming targets. breadpkg ships with openbread's list built in, so you don't need to fetch anything. Run `breadpkg targets` to see it, or `breadpkg targets -json` to print the whole targets.json.
+A package says which firmware it supports in its own package.yaml, by listing targets:
 
-To use a different list, such as a newer one or one for testing, pass it with -targets or set BREADPKG_TARGETS. Every command that reads targets accepts either.
+```yaml
+package:
+  targets: [braille-reader-2.6.0, nls-ereader-3.1.0]
+```
+
+The targets are names from a list of known readers and firmware. That list is targets.json, and a copy ships inside breadpkg, so you don't need to fetch anything. Run `breadpkg targets` to see it.
+
+To use a different list, such as a newer one or one for testing, pass it with -targets or set BREADPKG_TARGETS. To start your own, run `breadpkg targets -json > my-targets.json`.
 
 ## Targets or policy?
 
@@ -56,13 +63,9 @@ Skip the policy for packages that work on any reader. Policy only narrows what t
 
 ```json
 "policies": {
-  "nls":       {"models": ["_NLSBR20"], "products": ["NLS_eReader"]},
-  "aph":       {"models": ["_APHBT20", "_APHQT40"]},
-  "mantis":    {"models": ["_APHQT40"]},
-  "mantis-fw": {"models": ["_APHQT40"], "versions": ["2.6.0_build5120"]},
-  "humanware": {"models": ["_HWBI20", "_HWBI40"]},
-  "bi20x":     {"models": ["_HWBI20"]},
-  "bi40x":     {"models": ["_HWBI40"]}
+  "nls":       {"description": "NLS eReader hardware", "models": ["_NLSBR20"], "products": ["NLS_eReader"]},
+  "mantis":    {"description": "APH Mantis Q40", "models": ["_APHQT40"]},
+  "mantis-fw": {"description": "APH Mantis Q40 on one firmware build", "models": ["_APHQT40"], "versions": ["2.6.0_build5120"]}
 }
 ```
 

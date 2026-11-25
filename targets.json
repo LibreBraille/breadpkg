@@ -19,104 +19,57 @@
   "targets": {
     "all": {
       "description": "Every Bread OS unit running a known firmware",
-      "models": [
-        "_APHBT20",
-        "_APHQT40",
-        "_HWBT20",
-        "_HWQT40",
-        "_NLSBR20",
-        "_HWBI20",
-        "_HWBI40"
-      ],
-      "products": [
-        "NLS_eReader",
-        "Braille_Reader"
-      ]
+      "models": ["_APHBT20", "_APHQT40", "_HWBT20", "_HWQT40", "_NLSBR20", "_HWBI20", "_HWBI40"],
+      "products": ["NLS_eReader", "Braille_Reader"]
     },
     "nls-ereader-3.0.1": {
       "description": "NLS eReader running NLS eReader 3.0.1 build 3486",
-      "models": [
-        "_NLSBR20"
-      ],
-      "products": [
-        "NLS_eReader"
-      ],
-      "versions": [
-        "3.0.1_build3486"
-      ]
+      "models": ["_NLSBR20"],
+      "products": ["NLS_eReader"],
+      "versions": ["3.0.1_build3486"]
     },
     "nls-ereader-3.1.0": {
       "description": "NLS eReader running NLS eReader 3.1.0 build 4432",
-      "models": [
-        "_NLSBR20"
-      ],
-      "products": [
-        "NLS_eReader"
-      ],
-      "versions": [
-        "3.1.0_build4432"
-      ]
+      "models": ["_NLSBR20"],
+      "products": ["NLS_eReader"],
+      "versions": ["3.1.0_build4432"]
     },
     "braille-reader-2.6.0": {
       "description": "Braille Reader 2.6.0 build 5120 on any model",
-      "products": [
-        "Braille_Reader"
-      ],
-      "versions": [
-        "2.6.0_build5120"
-      ]
+      "products": ["Braille_Reader"],
+      "versions": ["2.6.0_build5120"]
     }
   },
-  "retired": [
-    "tts-openevv"
-  ],
+  "retired": ["tts-openevv"],
   "policies": {
     "nls": {
       "description": "NLS eReader hardware",
-      "models": [
-        "_NLSBR20"
-      ],
-      "products": [
-        "NLS_eReader"
-      ]
+      "models": ["_NLSBR20"],
+      "products": ["NLS_eReader"]
     },
     "aph": {
       "description": "APH Chameleon and Mantis",
-      "models": [
-        "_APHBT20",
-        "_APHQT40"
-      ]
+      "models": ["_APHBT20", "_APHQT40"]
     },
     "chameleon": {
       "description": "APH Chameleon 20",
-      "models": [
-        "_APHBT20"
-      ]
+      "models": ["_APHBT20"]
     },
     "mantis": {
       "description": "APH Mantis Q40",
-      "models": [
-        "_APHQT40"
-      ]
+      "models": ["_APHQT40"]
     },
     "humanware": {
       "description": "HumanWare Brailliant BI 20X and 40X",
-      "models": [
-        "_HWBI20",
-        "_HWBI40"
-      ]
+      "models": ["_HWBI20", "_HWBI40"]
     },
     "bi20x": {
       "description": "HumanWare Brailliant BI 20X",
-      "models": [
-        "_HWBI20"
-      ]
+      "models": ["_HWBI20"]
     },
     "bi40x": {
       "description": "HumanWare Brailliant BI 40X",
-      "models": [
-        "_HWBI40"
-      ]
+      "models": ["_HWBI40"]
     }
   }
 }

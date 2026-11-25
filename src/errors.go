@@ -143,10 +143,10 @@ func stepFailure(n int, script string, err error) error {
 	return fmt.Errorf("step %d (runs: %s): %w", n, first, err)
 }
 
-// targetsFileError explains a missing or broken targets.json.
+// targetsFileError explains a missing or broken targets file.
 func targetsFileError(err error) error {
 	if errors.Is(err, fs.ErrNotExist) {
-		return errors.New("can't find targets.json. Pass -targets path/to/targets.json, or set BREADPKG_TARGETS. The file comes from the openbread repo")
+		return errors.New("can't find the targets file named by -targets or BREADPKG_TARGETS. Pass -targets path/to/targets.json, or leave both unset to use the list built into breadpkg")
 	}
-	return fmt.Errorf("targets.json: %w", err)
+	return fmt.Errorf("targets file: %w", err)
 }

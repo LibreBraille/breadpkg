@@ -27,7 +27,7 @@ type Ctx struct {
 	PkgDir  string            // staging root
 	Modes   map[string]int64  // explicit modes, keyed by package path without a leading slash
 	Links   map[string]string // symlinks, same keys, to their targets
-	Targets *Targets          // openbread's targets.json
+	Targets *Targets          // the targets list
 	Depends []string          // dependencies added by steps
 	Scripts map[string]*Parts // maintainer-script fragments
 }
@@ -206,7 +206,7 @@ func (c *Ctx) addLink(dest, target string) error {
 // ---- target-selector --------------------------------------------------
 
 // stepTargetSelector installs a script after replacing @TARGETS@ and @MODELS@
-// with the tables from targets.json. It is how bread-feeds gets its
+// with the tables from the targets list. It is how bread-feeds gets its
 // bread-target script.
 func stepTargetSelector(c *Ctx, n *yaml.Node) error {
 	var w installWith
@@ -214,7 +214,7 @@ func stepTargetSelector(c *Ctx, n *yaml.Node) error {
 		return fmt.Errorf("target-selector: %w", err)
 	}
 	if c.Targets == nil {
-		return errors.New("target-selector: no targets.json loaded")
+		return errors.New("target-selector: no targets list loaded")
 	}
 	dest, err := packagePath(c.expand(w.To))
 	if err != nil {

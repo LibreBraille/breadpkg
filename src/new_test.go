@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -454,4 +455,33 @@ func TestDescribeTargets(t *testing.T) {
 	var out bytes.Buffer
 	tg.Describe(&out)
 	contains(t, "listing", out.String(), "Targets (the firmware a package supports):", "braille-reader-2.6.0", "Policies (hardware a package can be limited to):", "bi20x")
+}
+
+func TestTargetsFile(t *testing.T) {
+	// The file that ships inside breadpkg is plain JSON, with no comments.
+	var doc map[string]any
+	if err := json.Unmarshal(builtinTargets, &doc); err != nil {
+		t.Fatalf("targets.json is not JSON: %v", err)
+	}
+	// breadpkg targets -json prints it in file order, so "all" comes first.
+	if strings.Index(string(builtinTargets), `"all"`) > strings.Index(string(builtinTargets), `"nls-ereader-3.0.1"`) {
+		t.Error("target order changed")
+	}
+	// A file passed with -targets means the same as the built-in one when it has the same content.
+	path := filepath.Join(t.TempDir(), "copy.json")
+	os.WriteFile(path, builtinTargets, 0o644)
+	copied, err := LoadTargets(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	builtin, _, _ := ResolveTargets("")
+	if strings.Join(copied.TargetOrder, " ") != strings.Join(builtin.TargetOrder, " ") || len(copied.Policies) != len(builtin.Policies) {
+		t.Error("a copy of the built-in file should load the same")
+	}
+	// Mistakes in the file are reported in plain words.
+	bad := filepath.Join(t.TempDir(), "bad.json")
+	os.WriteFile(bad, []byte(`{"schema": 1, "targets": {"x": {"descripton": "typo"}}}`), 0o644)
+	if _, err := LoadTargets(bad); err == nil || !strings.Contains(err.Error(), `"descripton" is not a field`) {
+		t.Errorf("err = %v", err)
+	}
 }

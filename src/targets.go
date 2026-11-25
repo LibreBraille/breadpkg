@@ -1,7 +1,7 @@
 package main
 
 import (
-	_ "embed"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,16 +9,17 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"breadpkg"
 )
 
-// Targets is openbread's targets.json (schema 1).
+// Targets is targets.json (schema 1): the readers, firmware and policies
+// breadpkg knows about. A copy ships inside breadpkg, and a file in the same
+// shape can replace it.
 type Targets struct {
-	Schema   int `json:"schema"`
-	Platform struct {
-		Models   map[string]string `json:"models"`
-		Products map[string]string `json:"products"`
-	} `json:"platform"`
-	Targets map[string]Target `json:"targets"`
+	Schema   int               `json:"schema"`
+	Platform Platform          `json:"platform"`
+	Targets  map[string]Target `json:"targets"`
 	// Names no package may use, and the hardware profiles packages can opt into.
 	Retired  []string                  `json:"retired"`
 	Policies map[string]HardwarePolicy `json:"policies"`
@@ -28,9 +29,22 @@ type Targets struct {
 	ModelOrder  []string `json:"-"`
 }
 
+type Platform struct {
+	Name     string            `json:"name"`
+	Models   map[string]string `json:"models"`
+	Products map[string]string `json:"products"`
+}
+
+type Target struct {
+	Description string   `json:"description"`
+	Models      []string `json:"models"`
+	Products    []string `json:"products"`
+	Versions    []string `json:"versions"`
+}
+
 // objectKeys returns the keys of a JSON object in file order.
 func objectKeys(raw json.RawMessage) []string {
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
 		return nil
 	}
@@ -49,13 +63,6 @@ func objectKeys(raw json.RawMessage) []string {
 	return keys
 }
 
-type Target struct {
-	Description string   `json:"description"`
-	Models      []string `json:"models"`
-	Products    []string `json:"products"`
-	Versions    []string `json:"versions"`
-}
-
 var (
 	modelPattern   = regexp.MustCompile(`^_[A-Z0-9]+$`)
 	productPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
@@ -63,11 +70,9 @@ var (
 	targetNameRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`)
 )
 
-// builtinTargets is the list of readers, firmware and policies that ships
-// inside breadpkg, so a build needs no extra file.
-//
-//go:embed targets.json
-var builtinTargets []byte
+// builtinTargets is the targets.json that ships inside breadpkg, so a build
+// needs no extra file.
+var builtinTargets = breadpkg.Targets
 
 // LoadTargets reads a targets.json file.
 func LoadTargets(path string) (*Targets, error) {
@@ -116,13 +121,20 @@ func (t *Targets) Describe(w io.Writer) {
 	}
 }
 
+var unknownJSONField = regexp.MustCompile(`unknown field "([^"]+)"`)
+
 func parseTargets(data []byte, path string) (*Targets, error) {
 	var t Targets
-	if err := json.Unmarshal(data, &t); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&t); err != nil {
+		if m := unknownJSONField.FindStringSubmatch(err.Error()); m != nil {
+			return nil, fmt.Errorf("%s: %q is not a field of the targets file", path, m[1])
+		}
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if t.Schema != 1 {
-		return nil, fmt.Errorf("%s: unsupported targets.json schema %d", path, t.Schema)
+		return nil, fmt.Errorf("%s: unsupported targets schema %d", path, t.Schema)
 	}
 	for m := range t.Platform.Models {
 		if !modelPattern.MatchString(m) {

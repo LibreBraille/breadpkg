@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// A policy is a named hardware profile in targets.json. A package opts in by
+// A policy is a named hardware profile in the targets list. A package opts in by
 // naming one in its recipe (policy: nls); every target it then lists must stay
 // within the profile. breadpkg knows no policy or package names itself.
 //
@@ -78,7 +78,7 @@ func (p HardwarePolicy) within(tg Target) string {
 
 var relationName = regexp.MustCompile(`^\s*([A-Za-z0-9+_.-]+)`)
 
-// CheckPackage applies targets.json to one package: the package may not use a
+// CheckPackage applies the targets list to one package: the package may not use a
 // retired name or relation, and if it names a policy, every target it lists
 // must be within that policy. The control fields may be nil.
 func (t *Targets) CheckPackage(pkg string, targets []string, policy string, control []Field) error {
