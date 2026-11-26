@@ -725,6 +725,16 @@ func TestLintProblems(t *testing.T) {
 	os.WriteFile(file, ipk, 0o644)
 	problems, _ = LintFile(file, LintOptions{})
 	contains(t, "replaces lint", strings.Join(problems, "\n"), "Replaces has a version")
+	ipk, _ = WriteIPK([]File{{Name: "control", Mode: 0o644,
+		Data: []byte("Package: new\nVersion: 1\nArchitecture: all\nLicense: MIT\nReplaces: old, older\nProvides: thing (= 1)\n")}}, nil)
+	file = filepath.Join(t.TempDir(), "new.ipk")
+	os.WriteFile(file, ipk, 0o644)
+	problems, _ = LintFile(file, LintOptions{})
+	all := strings.Join(problems, "\n")
+	contains(t, "provides lint", all, "Provides has a version (thing (= 1))")
+	if strings.Contains(all, "Replaces") {
+		t.Errorf("lint objected to plain Replaces names:\n%s", all)
+	}
 	contains(t, "conffiles lint", joined, "/opt/etc/missing.conf is not in the package", "opt/etc/relative.conf is not an absolute path")
 	if strings.Contains(joined, "conf.conf is") {
 		t.Errorf("lint rejected a valid conffile:\n%s", joined)

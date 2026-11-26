@@ -77,9 +77,13 @@ func LintFile(file string, opt LintOptions) ([]string, error) {
 		}
 	}
 
-	// opkg splits Replaces on commas and spaces, so "(<< 1.0)" is ignored.
+	// opkg splits Replaces and Provides on commas and spaces, so a version
+	// such as "(<< 1.0)" becomes junk names and is ignored.
 	if v := FieldValue(fields, "Replaces"); strings.ContainsAny(v, "()<>=") {
 		add("Replaces has a version (%s), but opkg ignores versions there and replaces every version", v)
+	}
+	if v := FieldValue(fields, "Provides"); strings.ContainsAny(v, "()<>=") {
+		add("Provides has a version (%s), but opkg ignores versions there and reads the parts as extra package names", v)
 	}
 
 	if cf := ipk.controlFile("conffiles"); cf != nil {
