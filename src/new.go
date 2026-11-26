@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // NewOptions controls breadpkg new.
@@ -168,9 +170,15 @@ func gitIdentity() string {
 var tarballName = regexp.MustCompile(`^(.+?)[-_]v?(\d[A-Za-z0-9.+~_]*)\.(?:tar\.gz|tgz)$`)
 
 // yamlText quotes a string for YAML when it needs it.
+// yamlText writes s as a YAML scalar, bare when that reads back as the same
+// string. Values such as null, true or 2048 would read back as something else,
+// so they are quoted.
 func yamlText(s string) string {
 	if regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._/+()<>@,-]*$`).MatchString(s) && !strings.Contains(s, "  ") {
-		return s
+		var back any
+		if yaml.Unmarshal([]byte(s), &back) == nil && back == s {
+			return s
+		}
 	}
 	return strconv.Quote(s)
 }
@@ -393,7 +401,7 @@ func (pl *plan) fromDetection(d *Detection) {
 			id = fmt.Sprintf("\n      id: %d", m.ID)
 		}
 		pl.steps = append(pl.steps, fmt.Sprintf("  - uses: menu\n    with:\n      app_id: %s%s\n      name: %s\n      exec: %s\n      service: %s%s",
-			m.AppID, id, yamlText(name), m.Exec, m.Service, entry))
+			yamlText(m.AppID), id, yamlText(name), yamlText(m.Exec), yamlText(m.Service), entry))
 		pl.comments = append(pl.comments, "The menu step replaces "+m.Path+": breadpkg writes the registry file itself.")
 	}
 	for _, w := range d.Warnings {
@@ -574,7 +582,10 @@ func (d *Detection) describe() string {
 		row("script", f.Path, f.Note)
 	}
 	if m := d.Menu; m != nil {
-		note := fmt.Sprintf("registers activity %d", m.ID)
+		note := "the reader picks its activity number"
+		if m.ID != 0 {
+			note = fmt.Sprintf("registers activity %d", m.ID)
+		}
 		if !m.Entry {
 			note += ", no menu entry"
 		}

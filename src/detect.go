@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"debug/elf"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -277,7 +278,11 @@ func (d *Detection) scanLoose(root string) {
 				d.Scripts = append(d.Scripts, Found{rel, "shell script"})
 			}
 		case strings.HasSuffix(name, ".conf"):
-			if m := parseMenuFile(p, rel); m != nil && d.Menu == nil {
+			m, warning := parseMenuFile(p, rel)
+			if warning != "" {
+				d.Warnings = append(d.Warnings, warning)
+			}
+			if m != nil && d.Menu == nil {
 				d.Menu = m
 			}
 		}
@@ -298,14 +303,17 @@ func isShellScript(file string) bool {
 }
 
 // parseMenuFile reads a bread-menu registry file: lines of key=value with an
-// app_id, exec and service, and optionally an id and name.
-func parseMenuFile(file, rel string) *DetectedMenu {
+// app_id, exec and service, and optionally an id and name. The warning says
+// what the recipe will lack, for a file that is nearly a registry file or
+// whose id is unusable.
+func parseMenuFile(file, rel string) (*DetectedMenu, string) {
 	data, err := os.ReadFile(file)
 	if err != nil || len(data) > 4096 {
-		return nil
+		return nil, ""
 	}
 	m := &DetectedMenu{Path: rel}
 	seen := map[string]bool{}
+	badID := ""
 	for _, line := range strings.Split(string(data), "\n") {
 		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if !ok {
@@ -314,7 +322,11 @@ func parseMenuFile(file, rel string) *DetectedMenu {
 		seen[k] = true
 		switch k {
 		case "id":
-			m.ID, _ = strconv.Atoi(v)
+			if n, err := strconv.Atoi(v); err == nil && n >= 100 && n <= 65535 {
+				m.ID = n
+			} else {
+				badID = v
+			}
 		case "app_id":
 			m.AppID = v
 		case "name":
@@ -327,10 +339,16 @@ func parseMenuFile(file, rel string) *DetectedMenu {
 			m.Entry = true
 		}
 	}
-	if !seen["app_id"] || !seen["service"] || !seen["exec"] {
-		return nil
+	if !seen["service"] || !seen["exec"] {
+		return nil, ""
 	}
-	return m
+	if !seen["app_id"] {
+		return nil, rel + " looks like a menu registry file but has no app_id, which bread-menu needs. Add an app_id line and run breadpkg new again, or add a menu step yourself."
+	}
+	if badID != "" {
+		return m, fmt.Sprintf("%s has id=%s, which is not a number from 100 to 65535. The recipe leaves id out, so the reader picks the activity number.", rel, badID)
+	}
+	return m, ""
 }
 
 // installPath says where a detected file belongs on the reader.

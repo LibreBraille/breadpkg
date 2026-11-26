@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -96,17 +97,55 @@ func TestDetect(t *testing.T) {
 // A registry file may leave id out; the recipe then does too. One without an
 // app_id is not a registry file bread-menu would accept, so it is not detected.
 func TestDetectMenuWithoutID(t *testing.T) {
-	dir := t.TempDir()
-	writeFiles(t, dir, map[string]string{
-		"notes.conf": "app_id=org.yourname.notes\nname=notes\nexec=/opt/bin/bread-app-run /opt/lib/notes/notes\nmenu=notes\nservice=notes\n",
-		"old.conf":   "id=2001\nname=old\nexec=/opt/bin/old\nservice=old\n",
-	})
-	m := parseMenuFile(filepath.Join(dir, "notes.conf"), "notes.conf")
-	if m == nil || m.AppID != "org.yourname.notes" || m.ID != 0 || !m.Entry {
-		t.Errorf("menu = %+v", m)
+	newFrom := func(conf string) (string, string) {
+		t.Helper()
+		dir := filepath.Join(t.TempDir(), "notes")
+		writeFiles(t, dir, map[string]string{"notes": string(armProgram()), "notes.conf": conf, "LICENSE": mitText})
+		tg, _ := LoadTargets(targetsFile)
+		var out bytes.Buffer
+		if err := New(NewOptions{Dir: dir, Targets: tg}, strings.NewReader(""), &out); err != nil {
+			t.Fatalf("%v\n%s", err, out.String())
+		}
+		recipe, _ := os.ReadFile(filepath.Join(dir, "package.yaml"))
+		return out.String(), string(recipe)
 	}
-	if parseMenuFile(filepath.Join(dir, "old.conf"), "old.conf") != nil {
-		t.Error("a registry file without app_id was detected")
+
+	// No id: the recipe leaves it out too, and an app_id that YAML would read
+	// as something else (here, null) is quoted.
+	out, recipe := newFrom("app_id=null\nname=notes\nexec=/opt/bin/bread-app-run /opt/lib/notes/notes\nmenu=notes\nservice=notes\n")
+	contains(t, "output", out, "the reader picks its activity number")
+	contains(t, "recipe", recipe, `app_id: "null"`)
+	if regexp.MustCompile(`(?m)^\s+id: `).MatchString(recipe) {
+		t.Errorf("recipe has an id:\n%s", recipe)
+	}
+	if strings.Contains(out, "registers activity") {
+		t.Errorf("output names an activity:\n%s", out)
+	}
+
+	// An unusable id is left out, with a note saying so.
+	_, recipe = newFrom("id=abc\napp_id=org.yourname.notes\nexec=/opt/lib/notes/notes\nservice=notes\n")
+	contains(t, "recipe", recipe, "app_id: org.yourname.notes", "Check: notes.conf has id=abc, which is not a number from 100 to 65535")
+
+	// A registry file without app_id gets no menu step, and a note.
+	_, recipe = newFrom("id=2001\nname=old\nexec=/opt/lib/notes/notes\nservice=notes\n")
+	contains(t, "recipe", recipe, "Check: notes.conf looks like a menu registry file but has no app_id")
+	if strings.Contains(recipe, "uses: menu") {
+		t.Errorf("a registry file without app_id became a menu step:\n%s", recipe)
+	}
+}
+
+func TestYAMLText(t *testing.T) {
+	for in, want := range map[string]string{
+		"org.yourname.notes": "org.yourname.notes",
+		"hello app":          "hello app",
+		"null":               `"null"`,
+		"true":               `"true"`,
+		"2048":               `"2048"`,
+		"a: b":               `"a: b"`,
+	} {
+		if got := yamlText(in); got != want {
+			t.Errorf("yamlText(%q) = %s, want %s", in, got, want)
+		}
 	}
 }
 
