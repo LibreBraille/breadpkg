@@ -688,6 +688,12 @@ func TestLintProblems(t *testing.T) {
 	os.WriteFile(file, ipk, 0o644)
 	problems, _ = LintFile(file, LintOptions{})
 	joined = strings.Join(problems, "\n")
+	ipk, _ = WriteIPK([]File{{Name: "control", Mode: 0o644,
+		Data: []byte("Package: new\nVersion: 1\nArchitecture: all\nLicense: MIT\nReplaces: old (<< 1)\n")}}, nil)
+	file = filepath.Join(t.TempDir(), "new.ipk")
+	os.WriteFile(file, ipk, 0o644)
+	problems, _ = LintFile(file, LintOptions{})
+	contains(t, "replaces lint", strings.Join(problems, "\n"), "Replaces has a version")
 	contains(t, "conffiles lint", joined, "/opt/etc/missing.conf is not in the package", "opt/etc/relative.conf is not an absolute path")
 	if strings.Contains(joined, "conf.conf is") {
 		t.Errorf("lint rejected a valid conffile:\n%s", joined)
@@ -770,8 +776,8 @@ func TestRecipeErrors(t *testing.T) {
 func TestRelationFields(t *testing.T) {
 	dir := copyRecipe(t, "multi")
 	edit(t, dir, "  targets: [braille-reader-2.6.0]", "  targets: [braille-reader-2.6.0]\n"+
-		"  suggests: [hello-extras >= 1.0-1]\n  provides: [greeter, hello-core]\n  replaces: [hello-old <= 0.5-2]\n"+
-		"  conflicts: [hello-legacy]\n  source: https://example.com/sources/hello-0.1-1.tar.gz")
+		"  suggests: [hello-extras >= 1.0-1]\n  provides: [greeter, hello-core]\n  replaces: [hello-old]\n"+
+		"  conflicts: [hello-legacy <= 0.5-2]\n  source: https://example.com/sources/hello-0.1-1.tar.gz")
 	outputs, err := Build(dir, buildOpts(""))
 	if err != nil {
 		t.Fatal(err)
@@ -790,8 +796,8 @@ func TestRelationFields(t *testing.T) {
 		}
 	}
 	contains(t, "control", string(main.controlFile("control").Data),
-		"Suggests: hello-extras (>= 1.0-1)\n", "Provides: greeter, hello-core\n", "Replaces: hello-old (<= 0.5-2)\n",
-		"Conflicts: hello-legacy\n", "Source: https://example.com/sources/hello-0.1-1.tar.gz\n")
+		"Suggests: hello-extras (>= 1.0-1)\n", "Provides: greeter, hello-core\n", "Replaces: hello-old\n",
+		"Conflicts: hello-legacy (<= 0.5-2)\n", "Source: https://example.com/sources/hello-0.1-1.tar.gz\n")
 	for _, f := range []string{"Suggests", "Provides", "Replaces", "Conflicts"} {
 		if strings.Contains(string(docs.controlFile("control").Data), f+":") {
 			t.Errorf("subpackage inherited %s", f)
@@ -801,9 +807,10 @@ func TestRelationFields(t *testing.T) {
 
 func TestRelationErrors(t *testing.T) {
 	for name, c := range map[string]struct{ extra, want string }{
-		"provides itself": {"  provides: [demo]\n", "provides"},
-		"bad conflicts":   {"  conflicts: ['Bad Name']\n", "conflicts"},
-		"http source":     {"  source: http://example.com/x.tar.gz\n", "https://"},
+		"provides itself":    {"  provides: [demo]\n", "provides"},
+		"bad conflicts":      {"  conflicts: ['Bad Name']\n", "conflicts"},
+		"versioned replaces": {"  replaces: [old <= 1.0-1]\n", "opkg ignores versions in Replaces"},
+		"http source":        {"  source: http://example.com/x.tar.gz\n", "https://"},
 	} {
 		_, err := LoadRecipe(writeRecipe(t, base+c.extra))
 		if err == nil || !strings.Contains(err.Error(), c.want) {

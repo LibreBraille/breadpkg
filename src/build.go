@@ -302,7 +302,7 @@ func assemble(r *Recipe, u *unit, t *Targets) ([]byte, *Record, error) {
 	}
 	field("Suggests", strings.Join(suggests, ", "))
 	field("Provides", strings.Join(p.Provides, ", "))
-	field("Replaces", formatRelations(p.Replaces))
+	field("Replaces", strings.Join(p.Replaces, ", "))
 	field("Conflicts", formatRelations(p.Conflicts))
 	field("Source", p.Source)
 	field("License", p.License)

@@ -171,16 +171,22 @@ func (r *Recipe) Validate() error {
 			return fmt.Errorf("provides: %q is not a valid package name, or names this package itself", v)
 		}
 	}
-	// replaces and conflicts may carry a version, like depends: "nls-speech <= 0.5-2".
-	for _, rel := range []struct {
-		name string
-		list []string
-	}{{"replaces", p.Replaces}, {"conflicts", p.Conflicts}} {
-		for _, v := range rel.list {
-			name, _, _, err := ParseDepend(v)
-			if err != nil || !namePattern.MatchString(name) || name == p.Name {
-				return fmt.Errorf("%s: %q is not a valid package name or version constraint, or names this package itself", rel.name, v)
-			}
+	// opkg reads Replaces as bare names: a version there is split into junk
+	// names and ignored, so the package would replace every version.
+	for _, v := range p.Replaces {
+		name, op, _, err := ParseDepend(v)
+		if err == nil && op != "" {
+			return fmt.Errorf("replaces: %q has a version, but opkg ignores versions in Replaces and would replace every version of %s. List the name alone", v, name)
+		}
+		if err != nil || !namePattern.MatchString(name) || name == p.Name {
+			return fmt.Errorf("replaces: %q is not a valid package name, or names this package itself", v)
+		}
+	}
+	// conflicts may carry a version, like depends: "nls-speech <= 0.5-2".
+	for _, v := range p.Conflicts {
+		name, _, _, err := ParseDepend(v)
+		if err != nil || !namePattern.MatchString(name) || name == p.Name {
+			return fmt.Errorf("conflicts: %q is not a valid package name or version constraint, or names this package itself", v)
 		}
 	}
 	if err := checkConffiles(p.Conffiles); err != nil {

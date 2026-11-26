@@ -49,7 +49,7 @@ breadpkg rejects fields it doesn't know, so a typo is an error, not a silent no-
 | conffiles | Optional. A list of absolute paths, such as /opt/etc/hello.conf, that the package installs and the user may edit. opkg keeps a user's changes on upgrade instead of overwriting them. Each must be a regular file in the package. |
 | depends | A list like "bread-app-runtime >= 0.2-5". Operators are <<, <=, =, >= and >>. |
 | suggests | Optional. A list written like depends. opkg shows them but doesn't install them. |
-| provides, replaces, conflicts | Optional. Lists of package names, for the control fields of the same name. A package can't name itself. |
+| provides, replaces, conflicts | Optional. Lists of package names, for the control fields of the same name. A package can't name itself. Conflicts can carry a version, written like depends. Provides and replaces take names only, because opkg ignores a version there: a package that replaces nls-speech replaces every version of it. |
 | source | Optional. An https URL for the package's corresponding source, written to the Source field. Use it when the package ships GPL or LGPL code. |
 | targets | Required. The firmware the package supports, from the target list. Run breadpkg targets to see them. The package refuses to install on any other firmware. |
 | policy | Optional. Use it when the package only works on certain hardware, such as nls or mantis. breadpkg then rejects a target that is wider. See [Targets or policy?](targets.md#targets-or-policy). |

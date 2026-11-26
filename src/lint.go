@@ -77,6 +77,11 @@ func LintFile(file string, opt LintOptions) ([]string, error) {
 		}
 	}
 
+	// opkg splits Replaces on commas and spaces, so "(<< 1.0)" is ignored.
+	if v := FieldValue(fields, "Replaces"); strings.ContainsAny(v, "()<>=") {
+		add("Replaces has a version (%s), but opkg ignores versions there and replaces every version", v)
+	}
+
 	if cf := ipk.controlFile("conffiles"); cf != nil {
 		data := map[string]File{}
 		for _, f := range ipk.Data {
