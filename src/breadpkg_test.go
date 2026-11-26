@@ -291,6 +291,67 @@ func TestMenuExtensions(t *testing.T) {
 		"extensions=.txt|.brf\nextensions_mode=fallback\n")
 }
 
+// bootRecipe is braille-shell with the boot step in place of its own init script and scripts.
+func bootRecipe(t *testing.T, menu, boot string) string {
+	t.Helper()
+	dir := copyRecipe(t, "braille-shell")
+	edit(t, dir, "  - uses: install\n    with: {from: files/S80braille-shell, to: /opt/etc/init.d/S80braille-shell, mode: \"0755\"}\n", "")
+	edit(t, dir, "entry: false", menu+boot)
+	for _, f := range []string{"postinst", "prerm"} {
+		if err := os.Remove(filepath.Join(dir, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// The boot step starts the app at boot through bread-menu's launcher, or leaves it to the menu;
+// either way it stops the app, and waits, before removal, and restarts it after an upgrade.
+func TestBoot(t *testing.T) {
+	_, ipk := buildDir(t, bootRecipe(t, "entry: true", "\n  - uses: boot\n    with: {order: \"80\"}"))
+	hook := dataFile(t, ipk, "opt/etc/init.d/S80braille-shell")
+	if hook.Mode != 0o755 {
+		t.Errorf("boot hook mode %o", hook.Mode)
+	}
+	contains(t, "boot hook", string(hook.Data),
+		"    start) if [ -x /usr/bin/bread-braille-shell ]; then /usr/bin/bread-braille-shell >/tmp/braille-shell.log 2>&1 & else",
+		"start-stop-daemon -K -q -x /opt/lib/braille-shell/braille-shell || :",
+		`restart) "$0" stop; "$0" start ;;`)
+	if out, err := exec.Command("sh", "-n", "-c", string(hook.Data)).CombinedOutput(); err != nil {
+		t.Errorf("boot hook does not parse: %v\n%s", err, out)
+	}
+	post, pre := script(t, ipk, "postinst"), script(t, ipk, "prerm")
+	if sync, restart := strings.Index(post, "bread-menu sync"), strings.Index(post, "S80braille-shell restart"); sync < 0 || restart < sync {
+		t.Errorf("postinst restarts before the menu sync:\n%s", post)
+	}
+	if stop, sync := strings.Index(pre, "S80braille-shell stop"), strings.Index(pre, "bread-menu sync"); stop < 0 || sync < stop {
+		t.Errorf("prerm stops after the menu removal:\n%s", pre)
+	}
+	contains(t, "prerm", pre, "upgrade) exit 0")
+
+	// Left to the menu: the hook starts nothing, and needs no menu entry.
+	_, ipk = buildDir(t, bootRecipe(t, "entry: false", "\n  - uses: boot\n    with: {start: menu}"))
+	hook = dataFile(t, ipk, "opt/etc/init.d/S81braille-shell")
+	contains(t, "boot hook", string(hook.Data), "    start) : ;;", "first chosen in the menu")
+	contains(t, "postinst", script(t, ipk, "postinst"), "/opt/etc/init.d/S81braille-shell restart\n")
+
+	for name, c := range map[string]struct{ menu, boot, want string }{
+		"no launcher":   {"entry: false", "\n  - uses: boot", "has no launcher to start at boot"},
+		"before menu":   {"entry: true", "", "put it after the menu step"},
+		"unknown start": {"entry: true", "\n  - uses: boot\n    with: {start: always}", `start "always" is not valid`},
+		"bad order":     {"entry: true", "\n  - uses: boot\n    with: {order: \"8\"}", `order "8" is not valid`},
+		"bad program":   {"entry: true", "\n  - uses: boot\n    with: {program: braille-shell}", `program "braille-shell" is not valid`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := bootRecipe(t, c.menu, c.boot)
+			if name == "before menu" {
+				edit(t, dir, "  - uses: menu\n", "  - uses: boot\n  - uses: menu\n")
+			}
+			buildFails(t, dir, c.want)
+		})
+	}
+}
+
 func TestMenuEntry(t *testing.T) {
 	dir := copyRecipe(t, "braille-shell")
 	edit(t, dir, "entry: false", "entry: true")

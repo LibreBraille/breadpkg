@@ -240,7 +240,7 @@ func TestNewTemplates(t *testing.T) {
 		{"script", true, []string{"arch: all", "to: /opt/bin/demo"}},
 		{"boot-hook", true, []string{"arch: all", "to: /opt/etc/init.d/S80demo"}},
 		{"speech-engine", true, []string{"abi: entware", "depends:\n    - libc", "uses: speech-provider", "paths: absolute", "synthesizers/demo.conf"}},
-		{"app", false, []string{"abi: firmware", "bread-app-runtime", "uses: menu", "app_id: org.example.demo  # TODO", "service: demo"}},
+		{"app", false, []string{"abi: firmware", "bread-app-runtime", "uses: menu", "app_id: org.example.demo  # TODO", "service: demo", "  - uses: boot\n"}},
 	} {
 		dir := filepath.Join(t.TempDir(), "demo")
 		var out bytes.Buffer
@@ -330,7 +330,7 @@ func TestFriendlyErrors(t *testing.T) {
 		"tab":            {"package:\n\tname: x\n", "never tabs"},
 		"quoted version": {strings.Replace(base, `"1.0-1"`, "1.0", 1), `must be quoted, for example version: "1.0-1"`},
 		"missing field":  {strings.Replace(base, "  maintainer: Me\n", "", 1), "maintainer is required: add a line like maintainer"},
-		"bad step name":  {base + "pipeline:\n  - uses: instal\n", "The steps are: checksums, install"},
+		"bad step name":  {base + "pipeline:\n  - uses: instal\n", "The steps are: boot, checksums, install"},
 		"bad step field": {base + "pipeline:\n  - uses: install\n    with: {fromm: a, to: /opt/a}\n", `"fromm" is not a field of the install step`},
 		"bad dependency": {strings.Replace(base, "arch: armv7-3.2", "arch: armv7-3.2\n  depends: ['bread app']", 1), "bread-app-runtime >= 0.2-3"},
 		"bad arch":       {strings.Replace(base, "armv7-3.2", "arm", 1), "armv7-3.2 (for programs) or all"},

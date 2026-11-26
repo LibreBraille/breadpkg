@@ -438,6 +438,7 @@ func (pl *plan) fromTemplate(kind string, pr *prompter) error {
 		}
 		service := pr.ask("D-Bus service name", snake(name))
 		entry := pr.confirm("Show it in the reader's menu?", true)
+		atBoot := entry && pr.confirm("Start it when the reader boots? (No: when it is first chosen in the menu)", true)
 		pl.comments = append(pl.comments, "TODO: build your program, then install it. A build step goes here, for example:", "- runs: sh build.sh")
 		pl.steps = append(pl.steps, installStep("dist/"+name, "/opt/lib/"+name+"/"+name, "0755"))
 		menu := fmt.Sprintf("  - uses: menu\n    with:\n      app_id: %s\n      name: %s\n      exec: /opt/bin/bread-app-run /opt/lib/%s/%s --daemon\n      service: %s",
@@ -446,6 +447,11 @@ func (pl *plan) fromTemplate(kind string, pr *prompter) error {
 			menu += "\n      entry: false"
 		}
 		pl.steps = append(pl.steps, menu)
+		if atBoot {
+			pl.steps = append(pl.steps, "  - uses: boot")
+		} else {
+			pl.steps = append(pl.steps, "  - uses: boot\n    with:\n      start: menu")
+		}
 	case "boot-hook":
 		pl.arch = "all"
 		order := pr.ask("Start order, 00 to 99 (higher starts later)", "80")

@@ -152,6 +152,18 @@ Registers the app with the reader's menu. breadpkg writes the registry file in /
 | extensions_mode | Optional, with extensions. For a type a stock app already opens, fallback (the default) leaves it to the stock app, and override takes it. |
 | file | The registry file name. Defaults to NAME.conf. |
 
+### boot
+
+Starts the app the menu step registers, and stops it. Put it after the menu step. It writes an Entware boot hook, /opt/etc/init.d/SNNNAME, and adds its restart to postinst and its stop to prerm: removing the package stops the app and waits up to five seconds for it to exit first, and an upgrade restarts it, so the new copy replaces the running one. With no fields (or no with at all), the app starts at boot.
+
+| Field | Notes |
+| --- | --- |
+| start | boot (the default) starts the app at boot, through the launcher bread-menu writes for its menu entry, so it needs one. menu leaves starting it to the reader: Baker starts it when it is first chosen in the menu, and it keeps running from then on, as the stock apps do. |
+| program | The process to stop. Defaults to the first absolute path in the menu step's exec other than /opt/bin/bread-app-run. |
+| order | The hook's two-digit start order. Defaults to 81. |
+
+bread-menu's launcher tells the app its activity number, D-Bus name and name in BREAD_ACTIVITY, BREAD_SERVICE and BREAD_APP_NAME (the last two from bread-menuext 0.3-2), so a Bread app opened with activity 0 and no name or service (bread-app-runtime 0.3-5) is whatever its registry file says.
+
 ### speech-provider
 
 Registers a speech engine for Settings. Your package must install exactly one manifest, at /opt/share/bread-speech/synthesizers/ID.conf or /opt/share/nls-speech/synthesizers/ID.conf.

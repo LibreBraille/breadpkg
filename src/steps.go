@@ -31,6 +31,13 @@ type Ctx struct {
 	Depends  []string          // dependencies added by steps
 	Suggests []string          // suggestions added by steps
 	Scripts  map[string]*Parts // maintainer-script fragments
+	Menu     *menuApp          // the app the menu step registered, for the boot step
+}
+
+// menuApp is what the boot step needs from the menu step.
+type menuApp struct {
+	Service, Exec string
+	Entry         bool
 }
 
 // Parts holds the fragments a step contributes to one maintainer script.
@@ -88,6 +95,7 @@ func init() {
 		"symlink":         {apply: stepSymlink},
 		"target-selector": {apply: stepTargetSelector},
 		"menu":            {apply: stepMenu},
+		"boot":            {apply: stepBoot},
 		"speech-provider": {apply: stepSpeech, finalize: finalizeSpeech},
 		"checksums":       {finalize: finalizeChecksums},
 	}
@@ -451,6 +459,7 @@ func stepMenu(c *Ctx, n *yaml.Node) error {
 			return err
 		}
 	}
+	c.Menu = &menuApp{Service: w.Service, Exec: w.Exec, Entry: entry}
 	label := titleWords(w.Name)
 	noun, action := "registration", "added"
 	if entry {
@@ -483,6 +492,91 @@ esac
 }
 
 func shq(s string) string { return strings.ReplaceAll(s, "'", `'\''`) }
+
+// ---- boot -------------------------------------------------------------
+
+type bootWith struct {
+	Start   string `yaml:"start"`
+	Program string `yaml:"program"`
+	Order   string `yaml:"order"`
+}
+
+var orderPattern = regexp.MustCompile(`^[0-9]{2}$`)
+
+// stepBoot gives the app the menu step registered an Entware boot hook: it starts the app at
+// boot through bread-menu's launcher (start: boot), or leaves that to the menu, where Baker
+// starts it when it is first chosen (start: menu). Either way the app is stopped, and waited
+// for, before the package is removed, and an upgrade restarts it so the new copy replaces the
+// running one.
+func stepBoot(c *Ctx, n *yaml.Node) error {
+	var w bootWith
+	if n.Kind != 0 {
+		if err := decodeWith(n, &w); err != nil {
+			return fmt.Errorf("boot: %w", err)
+		}
+	}
+	if c.Menu == nil {
+		return errors.New("boot: put it after the menu step, whose app it starts and stops")
+	}
+	switch w.Start {
+	case "", "boot":
+		w.Start = "boot"
+		if !c.Menu.Entry {
+			return errors.New("boot: an app without a menu entry has no launcher to start at boot. Use start: menu, or give it a menu entry")
+		}
+	case "menu":
+	default:
+		return fmt.Errorf("boot: start %q is not valid. Use boot (start it at boot) or menu (Baker starts it when it is first chosen)", w.Start)
+	}
+	if w.Order == "" {
+		w.Order = "81"
+	}
+	if !orderPattern.MatchString(w.Order) {
+		return fmt.Errorf("boot: order %q is not valid. Use two digits, 00 to 99 (higher starts later; bread-menu syncs at 61)", w.Order)
+	}
+	program := w.Program
+	if program == "" {
+		for _, tok := range strings.Fields(c.Menu.Exec) {
+			if strings.HasPrefix(tok, "/") && tok != "/opt/bin/bread-app-run" {
+				program = tok
+				break
+			}
+		}
+	}
+	if !execPattern.MatchString(program) || strings.Contains(program, " ") {
+		return fmt.Errorf("boot: program %q is not valid. Name the app's own program, the absolute path of the process to stop", program)
+	}
+	name := "S" + w.Order + c.Pkg
+	hook := "/opt/etc/init.d/" + name
+	start, when := ":", "# Started by Baker when it is first chosen in the menu, not at boot."
+	if w.Start == "boot" {
+		when = "# Started at boot through bread-menu's launcher, which bread-menuext's boot hook brings up to date first."
+		launcher := "/usr/bin/bread-" + strings.ReplaceAll(c.Menu.Service, "_", "-")
+		start = fmt.Sprintf("if [ -x %[1]s ]; then %[1]s >/tmp/%[2]s.log 2>&1 & else echo '%[2]s: not registered yet; see bread-menu status' >&2; fi", launcher, c.Pkg)
+	}
+	script := fmt.Sprintf(`#!/bin/sh
+# Entware boot hook. Offline package roots never execute this hook.
+%[4]s
+set -eu
+PATH=/opt/bin:/opt/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+case "${1:-start}" in
+    start) %[1]s ;;
+    stop)
+        # Wait for the app to exit, so removing the package never deletes its files under it.
+        start-stop-daemon -K -q -x %[2]s || :
+        for second in 1 2 3 4 5; do start-stop-daemon -K -t -q -x %[2]s || break; sleep 1; done ;;
+    restart) "$0" stop; "$0" start ;;
+    *) echo 'Usage: %[3]s {start|stop|restart}' >&2; exit 2 ;;
+esac
+`, start, program, name, when)
+	if err := c.put(strings.TrimPrefix(hook, "/"), []byte(script), 0o755); err != nil {
+		return err
+	}
+	// After the menu step's sync, so the launcher is in place; before its removal sync.
+	c.fragment("postinst", hook+" restart\n")
+	c.fragment("prerm", hook+" stop\n")
+	return nil
+}
 
 func titleWords(s string) string {
 	words := strings.Fields(s)
