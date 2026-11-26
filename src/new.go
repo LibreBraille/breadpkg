@@ -400,8 +400,19 @@ func (pl *plan) fromDetection(d *Detection) {
 		if m.ID != 0 {
 			id = fmt.Sprintf("\n      id: %d", m.ID)
 		}
-		pl.steps = append(pl.steps, fmt.Sprintf("  - uses: menu\n    with:\n      app_id: %s%s\n      name: %s\n      exec: %s\n      service: %s%s",
-			yamlText(m.AppID), id, yamlText(name), yamlText(m.Exec), yamlText(m.Service), entry))
+		opens := ""
+		if len(m.Extensions) > 0 {
+			quoted := make([]string, len(m.Extensions))
+			for i, e := range m.Extensions {
+				quoted[i] = yamlText(e)
+			}
+			opens = "\n      extensions: [" + strings.Join(quoted, ", ") + "]"
+		}
+		if m.ExtensionsMode != "" {
+			opens += "\n      extensions_mode: " + yamlText(m.ExtensionsMode)
+		}
+		pl.steps = append(pl.steps, fmt.Sprintf("  - uses: menu\n    with:\n      app_id: %s%s\n      name: %s\n      exec: %s\n      service: %s%s%s",
+			yamlText(m.AppID), id, yamlText(name), yamlText(m.Exec), yamlText(m.Service), opens, entry))
 		pl.comments = append(pl.comments, "The menu step replaces "+m.Path+": breadpkg writes the registry file itself.")
 	}
 	for _, w := range d.Warnings {

@@ -264,11 +264,31 @@ func TestMenuErrors(t *testing.T) {
 		"id too low":       {"id: 1004", "id: 99", "id must be from 100 to 65535"},
 		"runtime too old":  {"bread-app-runtime >= 0.3-4", "bread-app-runtime >= 0.2-5", `needs bread-app-runtime >= 0.3-4, but depends lists "bread-app-runtime >= 0.2-5"`},
 		"runtime unpinned": {"bread-app-runtime >= 0.3-4", "bread-app-runtime", "Raise it to bread-app-runtime >= 0.3-4"},
+		// bread-menu's own rules for a registry file.
+		"uppercase service": {"service: braille_shell", "service: Braille_Shell", `service "Braille_Shell" is not valid`},
+		"long service":      {"service: braille_shell", "service: " + strings.Repeat("s", 49), "up to 47 lowercase letters"},
+		"name characters":   {"name: braille shell", "name: \"braille shell!\"", `name "braille shell!" is not valid`},
+		"long name":         {"name: braille shell", "name: " + strings.Repeat("n", 65), "up to 64 letters"},
+		"relative exec":     {"exec: /opt/bin/bread-app-run", "exec: bread-app-run", `exec "bread-app-run`},
+		"exec quoting":      {"--daemon", "--daemon 'x'", "with no shell quoting"},
+		"bad extension":     {"entry: false", "entry: false\n      extensions: [txt]", `extension "txt" is not valid`},
+		"same extension":    {"entry: false", "entry: false\n      extensions: [.txt, .TXT]", "extension .txt is listed twice"},
+		"mode alone":        {"entry: false", "entry: false\n      extensions_mode: override", "extensions_mode needs extensions"},
+		"unknown mode":      {"entry: false", "entry: false\n      extensions: [.txt]\n      extensions_mode: always", `extensions_mode "always" is not valid`},
 	} {
 		dir := copyRecipe(t, "braille-shell")
 		edit(t, dir, c.old, c.new)
 		t.Run(name, func(t *testing.T) { buildFails(t, dir, c.want) })
 	}
+}
+
+// File types the app opens go in the registry file as bread-menu reads them: lowercase, joined by |.
+func TestMenuExtensions(t *testing.T) {
+	dir := copyRecipe(t, "braille-shell")
+	edit(t, dir, "entry: false", "entry: false\n      extensions: [.TXT, .brf]\n      extensions_mode: fallback")
+	_, ipk := buildDir(t, dir)
+	contains(t, "registry", string(dataFile(t, ipk, "opt/etc/bread-menu/apps.d/braille-shell.conf").Data),
+		"extensions=.txt|.brf\nextensions_mode=fallback\n")
 }
 
 func TestMenuEntry(t *testing.T) {

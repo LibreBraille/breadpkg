@@ -307,18 +307,25 @@ func (c *Ctx) put(dest string, data []byte, mode int64) error {
 // ---- menu -------------------------------------------------------------
 
 type menuWith struct {
-	AppID   string `yaml:"app_id"`
-	ID      int    `yaml:"id"`
-	Name    string `yaml:"name"`
-	Exec    string `yaml:"exec"`
-	Service string `yaml:"service"`
-	Entry   *bool  `yaml:"entry"`
-	File    string `yaml:"file"`
+	AppID          string   `yaml:"app_id"`
+	ID             int      `yaml:"id"`
+	Name           string   `yaml:"name"`
+	Exec           string   `yaml:"exec"`
+	Service        string   `yaml:"service"`
+	Entry          *bool    `yaml:"entry"`
+	Extensions     []string `yaml:"extensions"`
+	ExtensionsMode string   `yaml:"extensions_mode"`
+	File           string   `yaml:"file"`
 }
 
+// The rules bread-menu checks a registry file against (its check()), so a
+// recipe that builds is one the reader accepts.
 var (
-	servicePattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
-	appIDPattern   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,96}$`)
+	servicePattern   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
+	appIDPattern     = regexp.MustCompile(`^[A-Za-z0-9._-]{1,96}$`)
+	labelPattern     = regexp.MustCompile(`^[A-Za-z0-9 ._+()-]{1,64}$`)
+	execPattern      = regexp.MustCompile(`^/[A-Za-z0-9 _./=:+,@%-]{0,399}$`)
+	extensionPattern = regexp.MustCompile(`^\.[a-z0-9_+-]{1,15}$`)
 )
 
 // reservedActivities are the activity numbers bread-menu keeps for system
@@ -375,13 +382,39 @@ func stepMenu(c *Ctx, n *yaml.Node) error {
 		}
 		return errors.New("menu: ids 1000 to 1999 are reserved for system apps")
 	}
-	for _, f := range []struct{ k, v string }{{"name", w.Name}, {"exec", w.Exec}} {
-		if strings.TrimSpace(f.v) == "" || strings.ContainsAny(f.v, "\r\n") {
-			return fmt.Errorf("menu: %s must be one non-empty line", f.k)
-		}
+	if !labelPattern.MatchString(w.Name) {
+		return fmt.Errorf("menu: name %q is not valid. Use up to 64 letters, digits, spaces and . _ + ( ) -", w.Name)
+	}
+	if !execPattern.MatchString(w.Exec) {
+		return fmt.Errorf("menu: exec %q is not valid. Use an absolute command of up to 400 characters: letters, digits, spaces and _ . / = : + , @ %% -, with no shell quoting", w.Exec)
 	}
 	if !servicePattern.MatchString(w.Service) {
-		return fmt.Errorf("menu: service %q is not valid. Use the app's D-Bus service name, letters, digits and _ only", w.Service)
+		return fmt.Errorf("menu: service %q is not valid. Use the app's D-Bus service name without com.humanware.app.: a lowercase letter, then up to 47 lowercase letters, digits and _", w.Service)
+	}
+	var extensions []string
+	seen := map[string]bool{}
+	for _, e := range w.Extensions {
+		e = strings.ToLower(e)
+		if !extensionPattern.MatchString(e) {
+			return fmt.Errorf("menu: extension %q is not valid. Write each with its dot, such as .txt: up to 15 letters, digits and _ + - after it", e)
+		}
+		if seen[e] {
+			return fmt.Errorf("menu: extension %s is listed twice", e)
+		}
+		seen[e] = true
+		extensions = append(extensions, e)
+	}
+	if len(extensions) > 32 {
+		return errors.New("menu: extensions can list at most 32")
+	}
+	switch w.ExtensionsMode {
+	case "":
+	case "override", "fallback":
+		if len(extensions) == 0 {
+			return errors.New("menu: extensions_mode needs extensions")
+		}
+	default:
+		return fmt.Errorf("menu: extensions_mode %q is not valid. Use override or fallback", w.ExtensionsMode)
 	}
 	file := w.File
 	if file == "" {
@@ -395,6 +428,12 @@ func stepMenu(c *Ctx, n *yaml.Node) error {
 		lines = append(lines, fmt.Sprintf("id=%d", w.ID))
 	}
 	lines = append(lines, "app_id="+w.AppID, "name="+w.Name, "exec="+w.Exec)
+	if len(extensions) > 0 {
+		lines = append(lines, "extensions="+strings.Join(extensions, "|"))
+	}
+	if w.ExtensionsMode != "" {
+		lines = append(lines, "extensions_mode="+w.ExtensionsMode)
+	}
 	if entry {
 		lines = append(lines, "menu="+w.Name)
 	}

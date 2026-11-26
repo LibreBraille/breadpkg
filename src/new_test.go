@@ -122,6 +122,10 @@ func TestDetectMenuWithoutID(t *testing.T) {
 		t.Errorf("output names an activity:\n%s", out)
 	}
 
+	// The file types it opens are kept.
+	_, recipe = newFrom("app_id=org.yourname.notes\nname=notes\nexec=/opt/lib/notes/notes\nextensions=.txt|.brf\nextensions_mode=override\nservice=notes\n")
+	contains(t, "recipe", recipe, `extensions: [".txt", ".brf"]`, "extensions_mode: override")
+
 	// An unusable id is left out, with a note saying so.
 	_, recipe = newFrom("id=abc\napp_id=org.yourname.notes\nexec=/opt/lib/notes/notes\nservice=notes\n")
 	contains(t, "recipe", recipe, "app_id: org.yourname.notes", "Check: notes.conf has id=abc, which is not a number from 100 to 65535")

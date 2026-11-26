@@ -138,16 +138,18 @@ Writes a SHA256SUMS file that lists every regular file in the package, for packa
 
 ### menu
 
-Registers the app with the reader's menu. breadpkg writes the registry file in /opt/etc/bread-menu/apps.d, adds the scripts that run bread-menu sync on install and remove, and adds a dependency on bread-menuext (>= 0.3-1). When exec starts with /opt/bin/bread-app-run, it also adds bread-app-runtime (>= 0.3-4), which opens the activity the reader assigns. If depends already lists either package at a lower version, the build stops and says which to raise.
+Registers the app with the reader's menu. breadpkg writes the registry file in /opt/etc/bread-menu/apps.d, adds the scripts that run bread-menu sync on install and remove, and adds a dependency on bread-menuext (>= 0.3-1). When exec starts with /opt/bin/bread-app-run, it also adds bread-app-runtime (>= 0.3-4), which opens the activity the reader assigns. If depends already lists either package at a lower version, the build stops and says which to raise. The fields are checked against the rules bread-menu applies on the reader, so a recipe that builds registers.
 
 | Field | Notes |
 | --- | --- |
 | app_id | Required. The app's name in the menu and its activity configuration. Use a reverse-DNS name of your own, such as org.yourname.notes: up to 96 letters, digits and . _ -. It can't start with com.humanware., and org.example. is refused as a placeholder. |
 | id | Optional, and best left out: the reader then picks a free activity number and keeps it. If you set one, use 100 to 65535. 1000 to 1999 belong to Cellshock's system apps. |
-| name | The label. |
-| exec | The command that starts the app. |
-| service | The app's D-Bus service name. bread-menu creates the D-Bus policy from it. |
+| name | The label: up to 64 letters, digits, spaces and . _ + ( ) -. |
+| exec | The command that starts the app: an absolute path and its arguments, up to 400 characters of letters, digits, spaces and _ . / = : + , @ % -. It isn't run through a shell, so there's no quoting. |
+| service | The app's D-Bus service name without com.humanware.app.: a lowercase letter, then up to 47 lowercase letters, digits and _. bread-menu creates the D-Bus policy for com.humanware.app.SERVICE from it. |
 | entry | Set to false for an app that another app opens. It gets a D-Bus policy but no menu row. Defaults to true. |
+| extensions | Optional. The file types the app opens from the file manager, each with its dot, such as [.txt, .brf]: up to 32, each up to 15 letters, digits and _ + - after the dot. They're written in lowercase. |
+| extensions_mode | Optional, with extensions. For a type a stock app already opens, fallback (the default) leaves it to the stock app, and override takes it. |
 | file | The registry file name. Defaults to NAME.conf. |
 
 ### speech-provider
