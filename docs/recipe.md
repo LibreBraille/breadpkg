@@ -48,7 +48,7 @@ breadpkg rejects fields it doesn't know, so a typo is an error, not a silent no-
 | url | Optional. The project's home page. |
 | reboot-required | true adds Reboot-Required: yes, and makes postinst and prerm flag that a reboot is needed. See [Scripts](#scripts). |
 | conffiles | Optional. A list of absolute paths, such as /opt/etc/hello.conf, that the package installs and the user may edit. opkg keeps a user's changes on upgrade instead of overwriting them. Each must be a regular file in the package. |
-| depends | A list like "bread-app-runtime >= 0.2-5". Operators are <<, <=, =, >= and >>. |
+| depends | A list like "bread-app-runtime >= 0.3-4". Operators are <<, <=, =, >= and >>. |
 | suggests | Optional. A list written like depends. opkg shows them but doesn't install them. |
 | provides, replaces, conflicts | Optional. Lists of package names, for the control fields of the same name. A package can't name itself. Conflicts can carry a version, written like depends. Provides and replaces take names only, because opkg ignores a version there: a package that replaces nls-speech replaces every version of it. |
 | source | Optional. An https URL for the package's corresponding source, written to the Source field. Use it when the package ships GPL or LGPL code. |
