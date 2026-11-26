@@ -307,6 +307,7 @@ func (c *Ctx) put(dest string, data []byte, mode int64) error {
 // ---- menu -------------------------------------------------------------
 
 type menuWith struct {
+	AppID   string `yaml:"app_id"`
 	ID      int    `yaml:"id"`
 	Name    string `yaml:"name"`
 	Exec    string `yaml:"exec"`
@@ -315,7 +316,38 @@ type menuWith struct {
 	File    string `yaml:"file"`
 }
 
-var servicePattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
+var (
+	servicePattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
+	appIDPattern   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,96}$`)
+)
+
+// reservedActivities are the activity numbers bread-menu keeps for system
+// apps (menuext.h reserved_ids). Any other number from 1000 to 1999 is refused.
+var reservedActivities = map[int]string{
+	1000: "org.librebraille.DevelopmentTools",
+	1001: "org.librebraille.PackageManager",
+	1002: "org.bread.menutest.1002",
+	1003: "org.bread.menutest.1003",
+	1004: "org.librebraille.BrailleShell",
+}
+
+// requireDepend adds a dependency a step needs, or explains that the recipe
+// already pins the same package lower than that.
+func (c *Ctx) requireDepend(step, d string) error {
+	name, _, version, _ := ParseDepend(d)
+	for _, have := range c.Recipe.Package.Depends {
+		hn, op, hv, _ := ParseDepend(have)
+		if hn != name {
+			continue
+		}
+		if (op == ">=" || op == ">>" || op == "=") && CompareVersions(hv, version) >= 0 {
+			return nil
+		}
+		return fmt.Errorf("%s: needs %s, but depends lists %q. Raise it to %s", step, d, have, d)
+	}
+	c.addDepend(d)
+	return nil
+}
 
 const bread = "/opt/lib/bread-menuext/bread-menu"
 const appsDir = "/opt/etc/bread-menu/apps.d"
@@ -326,8 +358,22 @@ func stepMenu(c *Ctx, n *yaml.Node) error {
 		return fmt.Errorf("menu: %w", err)
 	}
 	entry := w.Entry == nil || *w.Entry
-	if w.ID <= 0 {
-		return errors.New("menu: set id to the activity ID for this app, a number no other app uses")
+	if !appIDPattern.MatchString(w.AppID) || strings.HasPrefix(w.AppID, "com.humanware.") {
+		return fmt.Errorf("menu: app_id %q is not valid. Use a reverse-DNS name of your own, such as org.yourname.notes: up to 96 letters, digits and . _ -, not starting with com.humanware.", w.AppID)
+	}
+	if strings.HasPrefix(w.AppID, "org.example.") {
+		return fmt.Errorf("menu: app_id %s is a placeholder. Use a reverse-DNS name of your own, such as org.yourname.notes", w.AppID)
+	}
+	switch {
+	case w.ID == 0:
+		// bread-menu sync allocates the activity number.
+	case w.ID < 100 || w.ID > 65535:
+		return errors.New("menu: id must be from 100 to 65535. It's best left out, so the reader picks a free number")
+	case w.ID >= 1000 && w.ID <= 1999 && reservedActivities[w.ID] != w.AppID:
+		if owner, ok := reservedActivities[w.ID]; ok {
+			return fmt.Errorf("menu: id %d is reserved for %s", w.ID, owner)
+		}
+		return errors.New("menu: ids 1000 to 1999 are reserved for system apps")
 	}
 	for _, f := range []struct{ k, v string }{{"name", w.Name}, {"exec", w.Exec}} {
 		if strings.TrimSpace(f.v) == "" || strings.ContainsAny(f.v, "\r\n") {
@@ -344,12 +390,11 @@ func stepMenu(c *Ctx, n *yaml.Node) error {
 	if strings.ContainsAny(file, "/\\") || !strings.HasSuffix(file, ".conf") {
 		return fmt.Errorf("menu: file must be a plain NAME.conf, not %q", file)
 	}
-	lines := []string{
-		fmt.Sprintf("id=%d", w.ID),
-		fmt.Sprintf("app_id=org.bread.menutest.%d", w.ID),
-		"name=" + w.Name,
-		"exec=" + w.Exec,
+	var lines []string
+	if w.ID != 0 {
+		lines = append(lines, fmt.Sprintf("id=%d", w.ID))
 	}
+	lines = append(lines, "app_id="+w.AppID, "name="+w.Name, "exec="+w.Exec)
 	if entry {
 		lines = append(lines, "menu="+w.Name)
 	}
@@ -357,10 +402,15 @@ func stepMenu(c *Ctx, n *yaml.Node) error {
 	if err := c.put(strings.TrimPrefix(appsDir, "/")+"/"+file, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
 		return err
 	}
-	if entry {
-		c.addDepend("bread-menuext >= 0.2-1")
-	} else {
-		c.addDepend("bread-menuext >= 0.2-2")
+	// bread-menuext 0.3-1 reads free-form app_ids and allocates missing ids;
+	// bread-app-runtime 0.3-4 then opens the activity from BREAD_ACTIVITY.
+	if err := c.requireDepend("menu", "bread-menuext >= 0.3-1"); err != nil {
+		return err
+	}
+	if fields := strings.Fields(w.Exec); len(fields) > 0 && fields[0] == "/opt/bin/bread-app-run" {
+		if err := c.requireDepend("menu", "bread-app-runtime >= 0.3-4"); err != nil {
+			return err
+		}
 	}
 	label := titleWords(w.Name)
 	noun, action := "registration", "added"

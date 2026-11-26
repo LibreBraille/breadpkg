@@ -93,6 +93,23 @@ func TestDetect(t *testing.T) {
 	contains(t, "description", text, "program", "boot hook", "registers activity 2001", "MIT", "will run: sh build.sh", "skipped")
 }
 
+// A registry file may leave id out; the recipe then does too. One without an
+// app_id is not a registry file bread-menu would accept, so it is not detected.
+func TestDetectMenuWithoutID(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"notes.conf": "app_id=org.yourname.notes\nname=notes\nexec=/opt/bin/bread-app-run /opt/lib/notes/notes\nmenu=notes\nservice=notes\n",
+		"old.conf":   "id=2001\nname=old\nexec=/opt/bin/old\nservice=old\n",
+	})
+	m := parseMenuFile(filepath.Join(dir, "notes.conf"), "notes.conf")
+	if m == nil || m.AppID != "org.yourname.notes" || m.ID != 0 || !m.Entry {
+		t.Errorf("menu = %+v", m)
+	}
+	if parseMenuFile(filepath.Join(dir, "old.conf"), "old.conf") != nil {
+		t.Error("a registry file without app_id was detected")
+	}
+}
+
 func TestDetectTreeAndNothing(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{"opt/bin/tool": "#!/bin/sh\n", "opt/share/doc/x": "x", "notes.txt": "ignored"})
@@ -180,7 +197,7 @@ func TestNewTemplates(t *testing.T) {
 		{"script", true, []string{"arch: all", "to: /opt/bin/demo"}},
 		{"boot-hook", true, []string{"arch: all", "to: /opt/etc/init.d/S80demo"}},
 		{"speech-engine", true, []string{"abi: entware", "depends:\n    - libc", "uses: speech-provider", "paths: absolute", "synthesizers/demo.conf"}},
-		{"app", false, []string{"abi: firmware", "bread-app-runtime", "uses: menu", "id: 0  # TODO", "service: demo"}},
+		{"app", false, []string{"abi: firmware", "bread-app-runtime", "uses: menu", "app_id: org.example.demo  # TODO", "service: demo"}},
 	} {
 		dir := filepath.Join(t.TempDir(), "demo")
 		var out bytes.Buffer
@@ -201,7 +218,7 @@ func TestNewTemplates(t *testing.T) {
 			contains(t, "next steps", out.String(), "finish the lines marked TODO")
 			buildFails(t, dir, `"dist/demo" does not exist`)
 			writeFiles(t, dir, map[string]string{"dist/demo": "program"})
-			buildFails(t, dir, "set id to the activity ID")
+			buildFails(t, dir, "app_id org.example.demo is a placeholder")
 		}
 	}
 }

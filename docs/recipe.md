@@ -14,7 +14,7 @@ package:
   license: MIT
   reboot-required: true
   depends:
-    - bread-app-runtime >= 0.2-5
+    - bread-app-runtime >= 0.3-4
   targets: [braille-reader-2.6.0, nls-ereader-3.0.1, nls-ereader-3.1.0]
 
 pipeline:
@@ -23,6 +23,7 @@ pipeline:
     with: {from: dist/braille-shell, to: /opt/lib/braille-shell/braille-shell, mode: "0755"}
   - uses: menu
     with:
+      app_id: org.librebraille.BrailleShell
       id: 1004
       name: braille shell
       exec: /opt/bin/bread-app-run /opt/lib/braille-shell/braille-shell --daemon
@@ -137,11 +138,12 @@ Writes a SHA256SUMS file that lists every regular file in the package, for packa
 
 ### menu
 
-Registers the app with the reader's menu. breadpkg writes the registry file in /opt/etc/bread-menu/apps.d, adds the scripts that run bread-menu sync on install and remove, and adds a dependency on bread-menuext.
+Registers the app with the reader's menu. breadpkg writes the registry file in /opt/etc/bread-menu/apps.d, adds the scripts that run bread-menu sync on install and remove, and adds a dependency on bread-menuext (>= 0.3-1). When exec starts with /opt/bin/bread-app-run, it also adds bread-app-runtime (>= 0.3-4), which opens the activity the reader assigns. If depends already lists either package at a lower version, the build stops and says which to raise.
 
 | Field | Notes |
 | --- | --- |
-| id | The activity ID. Each app needs its own. |
+| app_id | Required. The app's name in the menu and its activity configuration. Use a reverse-DNS name of your own, such as org.yourname.notes: up to 96 letters, digits and . _ -. It can't start with com.humanware., and org.example. is refused as a placeholder. |
+| id | Optional, and best left out: the reader then picks a free activity number and keeps it. If you set one, use 100 to 65535. 1000 to 1999 belong to Cellshock's system apps. |
 | name | The label. |
 | exec | The command that starts the app. |
 | service | The app's D-Bus service name. bread-menu creates the D-Bus policy from it. |

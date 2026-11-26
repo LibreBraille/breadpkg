@@ -22,7 +22,8 @@ type Found struct {
 // DetectedMenu is a menu registry file found in the directory.
 type DetectedMenu struct {
 	Path    string
-	ID      int
+	AppID   string
+	ID      int // 0 when the registry file leaves it to the reader
 	Name    string
 	Exec    string
 	Service string
@@ -297,7 +298,7 @@ func isShellScript(file string) bool {
 }
 
 // parseMenuFile reads a bread-menu registry file: lines of key=value with an
-// id, name, exec and service.
+// app_id, exec and service, and optionally an id and name.
 func parseMenuFile(file, rel string) *DetectedMenu {
 	data, err := os.ReadFile(file)
 	if err != nil || len(data) > 4096 {
@@ -314,6 +315,8 @@ func parseMenuFile(file, rel string) *DetectedMenu {
 		switch k {
 		case "id":
 			m.ID, _ = strconv.Atoi(v)
+		case "app_id":
+			m.AppID = v
 		case "name":
 			m.Name = v
 		case "exec":
@@ -324,7 +327,7 @@ func parseMenuFile(file, rel string) *DetectedMenu {
 			m.Entry = true
 		}
 	}
-	if !seen["id"] || !seen["service"] || !seen["exec"] {
+	if !seen["app_id"] || !seen["service"] || !seen["exec"] {
 		return nil
 	}
 	return m

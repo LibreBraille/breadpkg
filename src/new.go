@@ -379,7 +379,7 @@ func (pl *plan) fromDetection(d *Detection) {
 		pl.steps = append(pl.steps, installStep(f.Path, d.installPath(pl.name, f, "bootHook"), "0755"))
 	}
 	if m := d.Menu; m != nil {
-		pl.depends = append(pl.depends, "bread-app-runtime")
+		pl.depends = append(pl.depends, "bread-app-runtime >= 0.3-4")
 		name := m.Name
 		if name == "" {
 			name = pl.name
@@ -388,8 +388,12 @@ func (pl *plan) fromDetection(d *Detection) {
 		if !m.Entry {
 			entry = "\n      entry: false"
 		}
-		pl.steps = append(pl.steps, fmt.Sprintf("  - uses: menu\n    with:\n      id: %d\n      name: %s\n      exec: %s\n      service: %s%s",
-			m.ID, yamlText(name), m.Exec, m.Service, entry))
+		id := ""
+		if m.ID != 0 {
+			id = fmt.Sprintf("\n      id: %d", m.ID)
+		}
+		pl.steps = append(pl.steps, fmt.Sprintf("  - uses: menu\n    with:\n      app_id: %s%s\n      name: %s\n      exec: %s\n      service: %s%s",
+			m.AppID, id, yamlText(name), m.Exec, m.Service, entry))
 		pl.comments = append(pl.comments, "The menu step replaces "+m.Path+": breadpkg writes the registry file itself.")
 	}
 	for _, w := range d.Warnings {
@@ -406,19 +410,19 @@ func (pl *plan) fromTemplate(kind string, pr *prompter) error {
 		pl.steps = append(pl.steps, installStep(name, "/opt/bin/"+name, "0755"))
 	case "app":
 		pl.arch, pl.abi = "armv7-3.2", "firmware"
-		pl.depends = []string{"bread-app-runtime"}
+		pl.depends = []string{"bread-app-runtime >= 0.3-4"}
 		label := titleWords(strings.NewReplacer("-", " ", "_", " ").Replace(name))
 		label = pr.ask("Name shown in the menu", label)
-		id := pr.ask("Activity ID, a number no other app uses (leave blank to fill in later)", "")
-		if _, err := strconv.Atoi(id); err != nil {
-			id = "0  # TODO: pick an activity ID that no other app uses"
+		appID := pr.ask("App ID, a reverse-DNS name of your own", "org.example."+strings.ReplaceAll(name, "_", "-"))
+		if strings.HasPrefix(appID, "org.example.") {
+			appID += "  # TODO: use a reverse-DNS name of your own"
 		}
 		service := pr.ask("D-Bus service name", snake(name))
 		entry := pr.confirm("Show it in the reader's menu?", true)
 		pl.comments = append(pl.comments, "TODO: build your program, then install it. A build step goes here, for example:", "- runs: sh build.sh")
 		pl.steps = append(pl.steps, installStep("dist/"+name, "/opt/lib/"+name+"/"+name, "0755"))
-		menu := fmt.Sprintf("  - uses: menu\n    with:\n      id: %s\n      name: %s\n      exec: /opt/bin/bread-app-run /opt/lib/%s/%s --daemon\n      service: %s",
-			id, yamlText(label), name, name, service)
+		menu := fmt.Sprintf("  - uses: menu\n    with:\n      app_id: %s\n      name: %s\n      exec: /opt/bin/bread-app-run /opt/lib/%s/%s --daemon\n      service: %s",
+			appID, yamlText(label), name, name, service)
 		if !entry {
 			menu += "\n      entry: false"
 		}

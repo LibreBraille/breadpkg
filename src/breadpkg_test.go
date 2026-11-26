@@ -141,12 +141,12 @@ func TestBuildBrailleShell(t *testing.T) {
 	_, ipk := build(t, "braille-shell")
 	contains(t, "control", string(ipk.controlFile("control").Data),
 		"Package: braille-shell\n", "Version: 0.2-2\n", "Architecture: armv7-3.2\n", "Section: utils\n",
-		"Priority: optional\n", "Depends: bread-app-runtime (>= 0.2-5), bread-menuext (>= 0.2-2)\n",
+		"Priority: optional\n", "Depends: bread-app-runtime (>= 0.3-4), bread-menuext (>= 0.3-1)\n",
 		"License: MIT\n", "Reboot-Required: yes\n",
 		"Bread-Targets: braille-reader-2.6.0 nls-ereader-3.0.1 nls-ereader-3.1.0\n")
 
 	conf := dataFile(t, ipk, "opt/etc/bread-menu/apps.d/braille-shell.conf")
-	want := "id=1004\napp_id=org.bread.menutest.1004\nname=braille shell\n" +
+	want := "id=1004\napp_id=org.librebraille.BrailleShell\nname=braille shell\n" +
 		"exec=/opt/bin/bread-app-run /opt/lib/braille-shell/braille-shell --daemon\nservice=braille_shell\n"
 	if string(conf.Data) != want || conf.Mode != 0o644 {
 		t.Errorf("registry file = %q mode %o", conf.Data, conf.Mode)
@@ -240,12 +240,43 @@ func TestSubpackageConffiles(t *testing.T) {
 	}
 }
 
+func TestMenuWithoutID(t *testing.T) {
+	dir := copyRecipe(t, "braille-shell")
+	edit(t, dir, "      app_id: org.librebraille.BrailleShell\n      id: 1004\n", "      app_id: org.yourname.shell\n")
+	edit(t, dir, "exec: /opt/bin/bread-app-run /opt/lib/braille-shell/braille-shell --daemon", "exec: /opt/lib/braille-shell/braille-shell --daemon")
+	edit(t, dir, "    - bread-app-runtime >= 0.3-4\n", "    - bread-app-runtime >= 0.2-5\n")
+	_, ipk := buildDir(t, dir)
+	conf := string(dataFile(t, ipk, "opt/etc/bread-menu/apps.d/braille-shell.conf").Data)
+	if !strings.HasPrefix(conf, "app_id=org.yourname.shell\n") || strings.Contains(conf, "id=1") {
+		t.Errorf("registry file without id:\n%s", conf)
+	}
+	// Without bread-app-run in exec, the step leaves the runtime version to the recipe.
+	contains(t, "control", string(ipk.controlFile("control").Data),
+		"Depends: bread-app-runtime (>= 0.2-5), bread-menuext (>= 0.3-1)\n")
+}
+
+func TestMenuErrors(t *testing.T) {
+	for name, c := range map[string]struct{ old, new, want string }{
+		"missing app_id":   {"      app_id: org.librebraille.BrailleShell\n", "", `app_id "" is not valid`},
+		"humanware app_id": {"app_id: org.librebraille.BrailleShell", "app_id: com.humanware.shell", "not starting with com.humanware."},
+		"reserved id":      {"app_id: org.librebraille.BrailleShell", "app_id: org.yourname.shell", "id 1004 is reserved for org.librebraille.BrailleShell"},
+		"system id range":  {"id: 1004", "id: 1500", "ids 1000 to 1999 are reserved"},
+		"id too low":       {"id: 1004", "id: 99", "id must be from 100 to 65535"},
+		"runtime too old":  {"bread-app-runtime >= 0.3-4", "bread-app-runtime >= 0.2-5", `needs bread-app-runtime >= 0.3-4, but depends lists "bread-app-runtime >= 0.2-5"`},
+		"runtime unpinned": {"bread-app-runtime >= 0.3-4", "bread-app-runtime", "Raise it to bread-app-runtime >= 0.3-4"},
+	} {
+		dir := copyRecipe(t, "braille-shell")
+		edit(t, dir, c.old, c.new)
+		t.Run(name, func(t *testing.T) { buildFails(t, dir, c.want) })
+	}
+}
+
 func TestMenuEntry(t *testing.T) {
 	dir := copyRecipe(t, "braille-shell")
 	edit(t, dir, "entry: false", "entry: true")
 	_, ipk := buildDir(t, dir)
 	contains(t, "registry", string(dataFile(t, ipk, "opt/etc/bread-menu/apps.d/braille-shell.conf").Data), "menu=braille shell\n")
-	contains(t, "control", string(ipk.controlFile("control").Data), "bread-menuext (>= 0.2-1)")
+	contains(t, "control", string(ipk.controlFile("control").Data), "bread-menuext (>= 0.3-1)")
 	contains(t, "postinst", script(t, ipk, "postinst"), "the menu entry is added at the next boot")
 }
 
@@ -617,7 +648,7 @@ func TestIndexAndFeedLint(t *testing.T) {
 	// and the runtime and menuext dependencies are not in this feed.
 	problems, err := LintFile(out, LintOptions{Feeds: []string{feed}})
 	all := strings.Join(problems, "; ")
-	if err != nil || !strings.Contains(all, "not higher") || !strings.Contains(all, "bread-menuext >= 0.2-2 does not resolve") {
+	if err != nil || !strings.Contains(all, "not higher") || !strings.Contains(all, "bread-menuext >= 0.3-1 does not resolve") {
 		t.Errorf("feed lint = %v, %v", problems, err)
 	}
 }
