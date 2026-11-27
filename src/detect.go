@@ -29,6 +29,9 @@ type DetectedMenu struct {
 	Exec    string
 	Service string
 	Entry   bool
+	// Extensions and ExtensionsMode are the file types it opens, as the file lists them.
+	Extensions     []string
+	ExtensionsMode string
 }
 
 // Detection is what Detect learned about a directory that already has files.
@@ -337,6 +340,10 @@ func parseMenuFile(file, rel string) (*DetectedMenu, string) {
 			m.Service = v
 		case "menu":
 			m.Entry = true
+		case "extensions":
+			m.Extensions = strings.Split(v, "|")
+		case "extensions_mode":
+			m.ExtensionsMode = v
 		}
 	}
 	if !seen["service"] || !seen["exec"] {

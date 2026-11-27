@@ -400,8 +400,19 @@ func (pl *plan) fromDetection(d *Detection) {
 		if m.ID != 0 {
 			id = fmt.Sprintf("\n      id: %d", m.ID)
 		}
-		pl.steps = append(pl.steps, fmt.Sprintf("  - uses: menu\n    with:\n      app_id: %s%s\n      name: %s\n      exec: %s\n      service: %s%s",
-			yamlText(m.AppID), id, yamlText(name), yamlText(m.Exec), yamlText(m.Service), entry))
+		opens := ""
+		if len(m.Extensions) > 0 {
+			quoted := make([]string, len(m.Extensions))
+			for i, e := range m.Extensions {
+				quoted[i] = yamlText(e)
+			}
+			opens = "\n      extensions: [" + strings.Join(quoted, ", ") + "]"
+		}
+		if m.ExtensionsMode != "" {
+			opens += "\n      extensions_mode: " + yamlText(m.ExtensionsMode)
+		}
+		pl.steps = append(pl.steps, fmt.Sprintf("  - uses: menu\n    with:\n      app_id: %s%s\n      name: %s\n      exec: %s\n      service: %s%s%s",
+			yamlText(m.AppID), id, yamlText(name), yamlText(m.Exec), yamlText(m.Service), opens, entry))
 		pl.comments = append(pl.comments, "The menu step replaces "+m.Path+": breadpkg writes the registry file itself.")
 	}
 	for _, w := range d.Warnings {
@@ -427,6 +438,7 @@ func (pl *plan) fromTemplate(kind string, pr *prompter) error {
 		}
 		service := pr.ask("D-Bus service name", snake(name))
 		entry := pr.confirm("Show it in the reader's menu?", true)
+		atBoot := entry && pr.confirm("Start it when the reader boots? (No: when it is first chosen in the menu)", true)
 		pl.comments = append(pl.comments, "TODO: build your program, then install it. A build step goes here, for example:", "- runs: sh build.sh")
 		pl.steps = append(pl.steps, installStep("dist/"+name, "/opt/lib/"+name+"/"+name, "0755"))
 		menu := fmt.Sprintf("  - uses: menu\n    with:\n      app_id: %s\n      name: %s\n      exec: /opt/bin/bread-app-run /opt/lib/%s/%s --daemon\n      service: %s",
@@ -435,6 +447,11 @@ func (pl *plan) fromTemplate(kind string, pr *prompter) error {
 			menu += "\n      entry: false"
 		}
 		pl.steps = append(pl.steps, menu)
+		if atBoot {
+			pl.steps = append(pl.steps, "  - uses: boot")
+		} else {
+			pl.steps = append(pl.steps, "  - uses: boot\n    with:\n      start: menu")
+		}
 	case "boot-hook":
 		pl.arch = "all"
 		order := pr.ask("Start order, 00 to 99 (higher starts later)", "80")

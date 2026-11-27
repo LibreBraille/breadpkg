@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -31,6 +32,13 @@ type Ctx struct {
 	Depends  []string          // dependencies added by steps
 	Suggests []string          // suggestions added by steps
 	Scripts  map[string]*Parts // maintainer-script fragments
+	Menu     *menuApp          // the app the menu step registered, for the boot step
+}
+
+// menuApp is what the boot step needs from the menu step.
+type menuApp struct {
+	Service, Exec string
+	Entry         bool
 }
 
 // Parts holds the fragments a step contributes to one maintainer script.
@@ -88,6 +96,7 @@ func init() {
 		"symlink":         {apply: stepSymlink},
 		"target-selector": {apply: stepTargetSelector},
 		"menu":            {apply: stepMenu},
+		"boot":            {apply: stepBoot},
 		"speech-provider": {apply: stepSpeech, finalize: finalizeSpeech},
 		"checksums":       {finalize: finalizeChecksums},
 	}
@@ -307,18 +316,25 @@ func (c *Ctx) put(dest string, data []byte, mode int64) error {
 // ---- menu -------------------------------------------------------------
 
 type menuWith struct {
-	AppID   string `yaml:"app_id"`
-	ID      int    `yaml:"id"`
-	Name    string `yaml:"name"`
-	Exec    string `yaml:"exec"`
-	Service string `yaml:"service"`
-	Entry   *bool  `yaml:"entry"`
-	File    string `yaml:"file"`
+	AppID          string   `yaml:"app_id"`
+	ID             int      `yaml:"id"`
+	Name           string   `yaml:"name"`
+	Exec           string   `yaml:"exec"`
+	Service        string   `yaml:"service"`
+	Entry          *bool    `yaml:"entry"`
+	Extensions     []string `yaml:"extensions"`
+	ExtensionsMode string   `yaml:"extensions_mode"`
+	File           string   `yaml:"file"`
 }
 
+// The rules bread-menu checks a registry file against (its check()), so a
+// recipe that builds is one the reader accepts.
 var (
-	servicePattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
-	appIDPattern   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,96}$`)
+	servicePattern   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
+	appIDPattern     = regexp.MustCompile(`^[A-Za-z0-9._-]{1,96}$`)
+	labelPattern     = regexp.MustCompile(`^[A-Za-z0-9 ._+()-]{1,64}$`)
+	execPattern      = regexp.MustCompile(`^/[A-Za-z0-9 _./=:+,@%-]{0,399}$`)
+	extensionPattern = regexp.MustCompile(`^\.[a-z0-9_+-]{1,15}$`)
 )
 
 // reservedActivities are the activity numbers bread-menu keeps for system
@@ -375,13 +391,39 @@ func stepMenu(c *Ctx, n *yaml.Node) error {
 		}
 		return errors.New("menu: ids 1000 to 1999 are reserved for system apps")
 	}
-	for _, f := range []struct{ k, v string }{{"name", w.Name}, {"exec", w.Exec}} {
-		if strings.TrimSpace(f.v) == "" || strings.ContainsAny(f.v, "\r\n") {
-			return fmt.Errorf("menu: %s must be one non-empty line", f.k)
-		}
+	if !labelPattern.MatchString(w.Name) {
+		return fmt.Errorf("menu: name %q is not valid. Use up to 64 letters, digits, spaces and . _ + ( ) -", w.Name)
+	}
+	if !execPattern.MatchString(w.Exec) {
+		return fmt.Errorf("menu: exec %q is not valid. Use an absolute command of up to 400 characters: letters, digits, spaces and _ . / = : + , @ %% -, with no shell quoting", w.Exec)
 	}
 	if !servicePattern.MatchString(w.Service) {
-		return fmt.Errorf("menu: service %q is not valid. Use the app's D-Bus service name, letters, digits and _ only", w.Service)
+		return fmt.Errorf("menu: service %q is not valid. Use the app's D-Bus service name without com.humanware.app.: a lowercase letter, then up to 47 lowercase letters, digits and _", w.Service)
+	}
+	var extensions []string
+	seen := map[string]bool{}
+	for _, e := range w.Extensions {
+		e = strings.ToLower(e)
+		if !extensionPattern.MatchString(e) {
+			return fmt.Errorf("menu: extension %q is not valid. Write each with its dot, such as .txt: up to 15 letters, digits and _ + - after it", e)
+		}
+		if seen[e] {
+			return fmt.Errorf("menu: extension %s is listed twice", e)
+		}
+		seen[e] = true
+		extensions = append(extensions, e)
+	}
+	if len(extensions) > 32 {
+		return errors.New("menu: extensions can list at most 32")
+	}
+	switch w.ExtensionsMode {
+	case "":
+	case "override", "fallback":
+		if len(extensions) == 0 {
+			return errors.New("menu: extensions_mode needs extensions")
+		}
+	default:
+		return fmt.Errorf("menu: extensions_mode %q is not valid. Use override or fallback", w.ExtensionsMode)
 	}
 	file := w.File
 	if file == "" {
@@ -395,6 +437,12 @@ func stepMenu(c *Ctx, n *yaml.Node) error {
 		lines = append(lines, fmt.Sprintf("id=%d", w.ID))
 	}
 	lines = append(lines, "app_id="+w.AppID, "name="+w.Name, "exec="+w.Exec)
+	if len(extensions) > 0 {
+		lines = append(lines, "extensions="+strings.Join(extensions, "|"))
+	}
+	if w.ExtensionsMode != "" {
+		lines = append(lines, "extensions_mode="+w.ExtensionsMode)
+	}
 	if entry {
 		lines = append(lines, "menu="+w.Name)
 	}
@@ -412,6 +460,7 @@ func stepMenu(c *Ctx, n *yaml.Node) error {
 			return err
 		}
 	}
+	c.Menu = &menuApp{Service: w.Service, Exec: w.Exec, Entry: entry}
 	label := titleWords(w.Name)
 	noun, action := "registration", "added"
 	if entry {
@@ -444,6 +493,145 @@ esac
 }
 
 func shq(s string) string { return strings.ReplaceAll(s, "'", `'\''`) }
+
+// ---- boot -------------------------------------------------------------
+
+type bootWith struct {
+	Start   string `yaml:"start"`
+	Program string `yaml:"program"`
+	Order   string `yaml:"order"`
+}
+
+var orderPattern = regexp.MustCompile(`^[0-9]{2}$`)
+
+// stepBoot gives the app the menu step registered an Entware boot hook: it starts the app at
+// boot through bread-menu's launcher (start: boot), or leaves that to the menu, where Baker
+// starts it when it is first chosen (start: menu). Either way the app is stopped, and waited
+// for, before the package is removed, and an upgrade stops the running copy so the new one
+// replaces it.
+func stepBoot(c *Ctx, n *yaml.Node) error {
+	var w bootWith
+	if n.Kind != 0 {
+		if err := decodeWith(n, &w); err != nil {
+			return fmt.Errorf("boot: %w", err)
+		}
+	}
+	if c.Menu == nil {
+		return errors.New("boot: put it after the menu step, whose app it starts and stops")
+	}
+	switch w.Start {
+	case "", "boot":
+		w.Start = "boot"
+		if !c.Menu.Entry {
+			return errors.New("boot: an app without a menu entry has no launcher to start at boot. Use start: menu, or give it a menu entry")
+		}
+	case "menu":
+	default:
+		return fmt.Errorf("boot: start %q is not valid. Use boot (start it at boot) or menu (Baker starts it when it is first chosen)", w.Start)
+	}
+	if w.Order == "" {
+		w.Order = "81"
+	}
+	if !orderPattern.MatchString(w.Order) {
+		return fmt.Errorf("boot: order %q is not valid. Use two digits, 00 to 99 (higher starts later; bread-menu syncs at 61)", w.Order)
+	}
+	program, err := bootProgram(c, w.Program)
+	if err != nil {
+		return err
+	}
+	name := "S" + w.Order + c.Pkg
+	hook := "/opt/etc/init.d/" + name
+	launcher := "/usr/bin/bread-" + strings.ReplaceAll(c.Menu.Service, "_", "-")
+	launch := fmt.Sprintf("if [ -x %[1]s ]; then %[1]s >/tmp/%[2]s.log 2>&1 & else echo '%[2]s: not registered yet; see bread-menu status' >&2; fi", launcher, c.Pkg)
+	start, when := ":", "# Started by Baker when it is first chosen in the menu, not at boot."
+	// An upgrade replaces a running copy: start: boot starts the new one whether or not the old
+	// one was running, start: menu only when it was, as the menu would otherwise start it.
+	restart := `"$0" stop; "$0" start`
+	if w.Start == "boot" {
+		when = "# Started at boot through bread-menu's launcher, which bread-menuext's boot hook brings up to date first."
+		start = launch
+	} else if c.Menu.Entry {
+		restart = `if running; then "$0" stop; ` + launch + `; fi`
+	} else {
+		// Another app opens it, so it is left for that app to open again.
+		restart = `"$0" stop`
+	}
+	// A program the package installs: a compiled one is matched by its executable, a script by
+	// being the first argument its interpreter was given (other than options), so that an
+	// interpreter's other processes are never stopped.
+	match := fmt.Sprintf(`running() { start-stop-daemon -K -t -q -x %[1]s; }
+signal() { start-stop-daemon -K -q -x %[1]s || :; }`, program.path)
+	if !program.compiled {
+		match = fmt.Sprintf(`pids() {
+    for dir in /proc/[0-9]*; do
+        tr '\0' '\n' 2>/dev/null <"$dir/cmdline" | awk -v p=%[1]s 'NR > 1 && !/^-/ { found = $0 == p; exit } END { exit !found }' && echo "${dir#/proc/}"
+    done
+}
+running() { [ -n "$(pids)" ]; }
+signal() { kill $(pids) 2>/dev/null || :; }`, program.path)
+	}
+	script := fmt.Sprintf(`#!/bin/sh
+# Entware boot hook. Offline package roots never execute this hook.
+%[4]s
+set -eu
+PATH=/opt/bin:/opt/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+%[5]s
+case "${1:-start}" in
+    start) %[1]s ;;
+    stop)
+        # Wait for the app to exit, so removing the package never deletes its files under it.
+        signal
+        for second in 1 2 3 4 5; do running || break; sleep 1; done ;;
+    restart) %[2]s ;;
+    *) echo 'Usage: %[3]s {start|stop|restart}' >&2; exit 2 ;;
+esac
+`, start, restart, name, when, match)
+	if err := c.put(strings.TrimPrefix(hook, "/"), []byte(script), 0o755); err != nil {
+		return err
+	}
+	// After the menu step's sync, so the launcher is in place; before its removal sync.
+	c.fragment("postinst", hook+" restart\n")
+	c.fragment("prerm", hook+" stop\n")
+	return nil
+}
+
+type bootTarget struct {
+	path     string
+	compiled bool // an ELF executable, rather than a script its interpreter runs
+}
+
+// bootProgram is the app's own program, which the package must install: the given one, or the
+// first absolute path in the menu step's exec after bread-app-run. Stopping anything else, such
+// as the interpreter of /opt/bin/python3 /opt/lib/app/app.py, would stop every process it runs.
+func bootProgram(c *Ctx, program string) (bootTarget, error) {
+	given := program != ""
+	if !given {
+		for _, tok := range strings.Fields(c.Menu.Exec) {
+			if strings.HasPrefix(tok, "/") && tok != "/opt/bin/bread-app-run" {
+				program = tok
+				break
+			}
+		}
+	}
+	if !execPattern.MatchString(program) || strings.Contains(program, " ") {
+		return bootTarget{}, fmt.Errorf("boot: program %q is not valid. Name the app's own program, the absolute path of the process to stop", program)
+	}
+	dest, err := packagePath(program)
+	if err != nil {
+		return bootTarget{}, fmt.Errorf("boot: %w", err)
+	}
+	f, err := os.Open(filepath.Join(c.PkgDir, filepath.FromSlash(dest)))
+	if err != nil {
+		if given {
+			return bootTarget{}, fmt.Errorf("boot: program %s is not in the package. Name the app's own program, and install it in an earlier step", program)
+		}
+		return bootTarget{}, fmt.Errorf("boot: the menu's exec runs %s, which this package doesn't install, so stopping it could stop other apps. Set program to the app's own program, such as the script an interpreter runs", program)
+	}
+	defer f.Close()
+	magic := make([]byte, 4)
+	n, _ := io.ReadFull(f, magic)
+	return bootTarget{path: program, compiled: n == 4 && string(magic) == "\x7fELF"}, nil
+}
 
 func titleWords(s string) string {
 	words := strings.Fields(s)
