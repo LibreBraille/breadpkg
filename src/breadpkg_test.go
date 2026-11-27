@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -308,14 +309,19 @@ func bootRecipe(t *testing.T, menu, boot string) string {
 // The boot step starts the app at boot through bread-menu's launcher, or leaves it to the menu;
 // either way it stops the app, and waits, before removal, and restarts it after an upgrade.
 func TestBoot(t *testing.T) {
-	_, ipk := buildDir(t, bootRecipe(t, "entry: true", "\n  - uses: boot\n    with: {order: \"80\"}"))
+	dir := bootRecipe(t, "entry: true", "\n  - uses: boot\n    with: {order: \"80\"}")
+	if err := os.WriteFile(filepath.Join(dir, "fixtures/braille-shell"), armProgram(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, ipk := buildDir(t, dir)
 	hook := dataFile(t, ipk, "opt/etc/init.d/S80braille-shell")
 	if hook.Mode != 0o755 {
 		t.Errorf("boot hook mode %o", hook.Mode)
 	}
 	contains(t, "boot hook", string(hook.Data),
 		"    start) if [ -x /usr/bin/bread-braille-shell ]; then /usr/bin/bread-braille-shell >/tmp/braille-shell.log 2>&1 & else",
-		"start-stop-daemon -K -q -x /opt/lib/braille-shell/braille-shell || :",
+		"running() { start-stop-daemon -K -t -q -x /opt/lib/braille-shell/braille-shell; }",
+		"signal() { start-stop-daemon -K -q -x /opt/lib/braille-shell/braille-shell || :; }",
 		`restart) "$0" stop; "$0" start ;;`)
 	if out, err := exec.Command("sh", "-n", "-c", string(hook.Data)).CombinedOutput(); err != nil {
 		t.Errorf("boot hook does not parse: %v\n%s", err, out)
@@ -329,11 +335,34 @@ func TestBoot(t *testing.T) {
 	}
 	contains(t, "prerm", pre, "upgrade) exit 0")
 
-	// Left to the menu: the hook starts nothing, and needs no menu entry.
-	_, ipk = buildDir(t, bootRecipe(t, "entry: false", "\n  - uses: boot\n    with: {start: menu}"))
+	// Left to the menu: the hook starts nothing at boot, and an upgrade starts the new copy only
+	// if the old one was running, through the launcher of its menu entry.
+	_, ipk = buildDir(t, bootRecipe(t, "entry: true", "\n  - uses: boot\n    with: {start: menu}"))
 	hook = dataFile(t, ipk, "opt/etc/init.d/S81braille-shell")
-	contains(t, "boot hook", string(hook.Data), "    start) : ;;", "first chosen in the menu")
+	contains(t, "boot hook", string(hook.Data), "    start) : ;;", "first chosen in the menu",
+		`restart) if running; then "$0" stop; if [ -x /usr/bin/bread-braille-shell ]; then /usr/bin/bread-braille-shell`)
 	contains(t, "postinst", script(t, ipk, "postinst"), "/opt/etc/init.d/S81braille-shell restart\n")
+	// Without a menu entry another app opens it, so an upgrade only stops it, and needs no launcher.
+	_, ipk = buildDir(t, bootRecipe(t, "entry: false", "\n  - uses: boot\n    with: {start: menu}"))
+	contains(t, "boot hook", string(dataFile(t, ipk, "opt/etc/init.d/S81braille-shell").Data), `restart) "$0" stop ;;`)
+
+	// A script is found by being its interpreter's first argument, never by the interpreter.
+	dir = bootRecipe(t, "entry: true", "\n  - uses: boot")
+	edit(t, dir, "exec: /opt/bin/bread-app-run /opt/lib/braille-shell/braille-shell --daemon",
+		"exec: /opt/bin/bread-app-run /opt/bin/python3 -u /opt/lib/braille-shell/braille-shell --daemon")
+	buildFails(t, dir, "the menu's exec runs /opt/bin/python3, which this package doesn't install")
+	edit(t, dir, "  - uses: boot", "  - uses: boot\n    with: {program: /opt/lib/braille-shell/braille-shell}")
+	_, ipk = buildDir(t, dir)
+	hook = dataFile(t, ipk, "opt/etc/init.d/S81braille-shell")
+	if strings.Contains(string(hook.Data), "start-stop-daemon") {
+		t.Errorf("a script is matched by its executable, the interpreter:\n%s", hook.Data)
+	}
+	stopsOnly(t, string(hook.Data), map[string]bool{
+		"/opt/bin/python3 -u /opt/lib/braille-shell/braille-shell --daemon":           true,
+		"/opt/bin/python3 /opt/lib/other/app.py":                                      false,
+		"/opt/bin/python3 /opt/lib/other/app.py /opt/lib/braille-shell/braille-shell": false,
+		"/opt/bin/python3": false,
+	})
 
 	for name, c := range map[string]struct{ menu, boot, want string }{
 		"no launcher":   {"entry: false", "\n  - uses: boot", "has no launcher to start at boot"},
@@ -341,6 +370,7 @@ func TestBoot(t *testing.T) {
 		"unknown start": {"entry: true", "\n  - uses: boot\n    with: {start: always}", `start "always" is not valid`},
 		"bad order":     {"entry: true", "\n  - uses: boot\n    with: {order: \"8\"}", `order "8" is not valid`},
 		"bad program":   {"entry: true", "\n  - uses: boot\n    with: {program: braille-shell}", `program "braille-shell" is not valid`},
+		"not packaged":  {"entry: true", "\n  - uses: boot\n    with: {program: /opt/bin/python3}", "program /opt/bin/python3 is not in the package"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := bootRecipe(t, c.menu, c.boot)
@@ -349,6 +379,44 @@ func TestBoot(t *testing.T) {
 			}
 			buildFails(t, dir, c.want)
 		})
+	}
+}
+
+// stopsOnly runs the hook's pids function over fake processes, each a command line, and checks
+// which it would stop.
+func stopsOnly(t *testing.T, hook string, procs map[string]bool) {
+	t.Helper()
+	fns := hook[strings.Index(hook, "pids() {"):strings.Index(hook, "running() {")]
+	root := t.TempDir()
+	want := map[string]bool{}
+	i := 100
+	for cmdline, stop := range procs {
+		i++
+		pid := strconv.Itoa(i)
+		if err := os.MkdirAll(filepath.Join(root, pid), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, pid, "cmdline"), []byte(strings.ReplaceAll(cmdline, " ", "\x00")+"\x00"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if stop {
+			want[pid] = true
+		}
+	}
+	fns = strings.ReplaceAll(fns, "/proc/", root+"/")
+	// Its status is the last process's, which callers ignore.
+	out, _ := exec.Command("sh", "-c", fns+"pids").CombinedOutput()
+	got := map[string]bool{}
+	for _, pid := range strings.Fields(string(out)) {
+		got[pid] = true
+	}
+	if len(got) != len(want) {
+		t.Errorf("pids = %v, want %v (%v)", got, want, procs)
+	}
+	for pid := range want {
+		if !got[pid] {
+			t.Errorf("pids = %v, want %v (%v)", got, want, procs)
+		}
 	}
 }
 

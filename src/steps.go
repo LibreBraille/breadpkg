@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -506,8 +507,8 @@ var orderPattern = regexp.MustCompile(`^[0-9]{2}$`)
 // stepBoot gives the app the menu step registered an Entware boot hook: it starts the app at
 // boot through bread-menu's launcher (start: boot), or leaves that to the menu, where Baker
 // starts it when it is first chosen (start: menu). Either way the app is stopped, and waited
-// for, before the package is removed, and an upgrade restarts it so the new copy replaces the
-// running one.
+// for, before the package is removed, and an upgrade stops the running copy so the new one
+// replaces it.
 func stepBoot(c *Ctx, n *yaml.Node) error {
 	var w bootWith
 	if n.Kind != 0 {
@@ -534,8 +535,77 @@ func stepBoot(c *Ctx, n *yaml.Node) error {
 	if !orderPattern.MatchString(w.Order) {
 		return fmt.Errorf("boot: order %q is not valid. Use two digits, 00 to 99 (higher starts later; bread-menu syncs at 61)", w.Order)
 	}
-	program := w.Program
-	if program == "" {
+	program, err := bootProgram(c, w.Program)
+	if err != nil {
+		return err
+	}
+	name := "S" + w.Order + c.Pkg
+	hook := "/opt/etc/init.d/" + name
+	launcher := "/usr/bin/bread-" + strings.ReplaceAll(c.Menu.Service, "_", "-")
+	launch := fmt.Sprintf("if [ -x %[1]s ]; then %[1]s >/tmp/%[2]s.log 2>&1 & else echo '%[2]s: not registered yet; see bread-menu status' >&2; fi", launcher, c.Pkg)
+	start, when := ":", "# Started by Baker when it is first chosen in the menu, not at boot."
+	// An upgrade replaces a running copy: start: boot starts the new one whether or not the old
+	// one was running, start: menu only when it was, as the menu would otherwise start it.
+	restart := `"$0" stop; "$0" start`
+	if w.Start == "boot" {
+		when = "# Started at boot through bread-menu's launcher, which bread-menuext's boot hook brings up to date first."
+		start = launch
+	} else if c.Menu.Entry {
+		restart = `if running; then "$0" stop; ` + launch + `; fi`
+	} else {
+		// Another app opens it, so it is left for that app to open again.
+		restart = `"$0" stop`
+	}
+	// A program the package installs: a compiled one is matched by its executable, a script by
+	// being the first argument its interpreter was given (other than options), so that an
+	// interpreter's other processes are never stopped.
+	match := fmt.Sprintf(`running() { start-stop-daemon -K -t -q -x %[1]s; }
+signal() { start-stop-daemon -K -q -x %[1]s || :; }`, program.path)
+	if !program.compiled {
+		match = fmt.Sprintf(`pids() {
+    for dir in /proc/[0-9]*; do
+        tr '\0' '\n' 2>/dev/null <"$dir/cmdline" | awk -v p=%[1]s 'NR > 1 && !/^-/ { found = $0 == p; exit } END { exit !found }' && echo "${dir#/proc/}"
+    done
+}
+running() { [ -n "$(pids)" ]; }
+signal() { kill $(pids) 2>/dev/null || :; }`, program.path)
+	}
+	script := fmt.Sprintf(`#!/bin/sh
+# Entware boot hook. Offline package roots never execute this hook.
+%[4]s
+set -eu
+PATH=/opt/bin:/opt/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+%[5]s
+case "${1:-start}" in
+    start) %[1]s ;;
+    stop)
+        # Wait for the app to exit, so removing the package never deletes its files under it.
+        signal
+        for second in 1 2 3 4 5; do running || break; sleep 1; done ;;
+    restart) %[2]s ;;
+    *) echo 'Usage: %[3]s {start|stop|restart}' >&2; exit 2 ;;
+esac
+`, start, restart, name, when, match)
+	if err := c.put(strings.TrimPrefix(hook, "/"), []byte(script), 0o755); err != nil {
+		return err
+	}
+	// After the menu step's sync, so the launcher is in place; before its removal sync.
+	c.fragment("postinst", hook+" restart\n")
+	c.fragment("prerm", hook+" stop\n")
+	return nil
+}
+
+type bootTarget struct {
+	path     string
+	compiled bool // an ELF executable, rather than a script its interpreter runs
+}
+
+// bootProgram is the app's own program, which the package must install: the given one, or the
+// first absolute path in the menu step's exec after bread-app-run. Stopping anything else, such
+// as the interpreter of /opt/bin/python3 /opt/lib/app/app.py, would stop every process it runs.
+func bootProgram(c *Ctx, program string) (bootTarget, error) {
+	given := program != ""
+	if !given {
 		for _, tok := range strings.Fields(c.Menu.Exec) {
 			if strings.HasPrefix(tok, "/") && tok != "/opt/bin/bread-app-run" {
 				program = tok
@@ -544,38 +614,23 @@ func stepBoot(c *Ctx, n *yaml.Node) error {
 		}
 	}
 	if !execPattern.MatchString(program) || strings.Contains(program, " ") {
-		return fmt.Errorf("boot: program %q is not valid. Name the app's own program, the absolute path of the process to stop", program)
+		return bootTarget{}, fmt.Errorf("boot: program %q is not valid. Name the app's own program, the absolute path of the process to stop", program)
 	}
-	name := "S" + w.Order + c.Pkg
-	hook := "/opt/etc/init.d/" + name
-	start, when := ":", "# Started by Baker when it is first chosen in the menu, not at boot."
-	if w.Start == "boot" {
-		when = "# Started at boot through bread-menu's launcher, which bread-menuext's boot hook brings up to date first."
-		launcher := "/usr/bin/bread-" + strings.ReplaceAll(c.Menu.Service, "_", "-")
-		start = fmt.Sprintf("if [ -x %[1]s ]; then %[1]s >/tmp/%[2]s.log 2>&1 & else echo '%[2]s: not registered yet; see bread-menu status' >&2; fi", launcher, c.Pkg)
+	dest, err := packagePath(program)
+	if err != nil {
+		return bootTarget{}, fmt.Errorf("boot: %w", err)
 	}
-	script := fmt.Sprintf(`#!/bin/sh
-# Entware boot hook. Offline package roots never execute this hook.
-%[4]s
-set -eu
-PATH=/opt/bin:/opt/sbin:/usr/sbin:/usr/bin:/sbin:/bin
-case "${1:-start}" in
-    start) %[1]s ;;
-    stop)
-        # Wait for the app to exit, so removing the package never deletes its files under it.
-        start-stop-daemon -K -q -x %[2]s || :
-        for second in 1 2 3 4 5; do start-stop-daemon -K -t -q -x %[2]s || break; sleep 1; done ;;
-    restart) "$0" stop; "$0" start ;;
-    *) echo 'Usage: %[3]s {start|stop|restart}' >&2; exit 2 ;;
-esac
-`, start, program, name, when)
-	if err := c.put(strings.TrimPrefix(hook, "/"), []byte(script), 0o755); err != nil {
-		return err
+	f, err := os.Open(filepath.Join(c.PkgDir, filepath.FromSlash(dest)))
+	if err != nil {
+		if given {
+			return bootTarget{}, fmt.Errorf("boot: program %s is not in the package. Name the app's own program, and install it in an earlier step", program)
+		}
+		return bootTarget{}, fmt.Errorf("boot: the menu's exec runs %s, which this package doesn't install, so stopping it could stop other apps. Set program to the app's own program, such as the script an interpreter runs", program)
 	}
-	// After the menu step's sync, so the launcher is in place; before its removal sync.
-	c.fragment("postinst", hook+" restart\n")
-	c.fragment("prerm", hook+" stop\n")
-	return nil
+	defer f.Close()
+	magic := make([]byte, 4)
+	n, _ := io.ReadFull(f, magic)
+	return bootTarget{path: program, compiled: n == 4 && string(magic) == "\x7fELF"}, nil
 }
 
 func titleWords(s string) string {
