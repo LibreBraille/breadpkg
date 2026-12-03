@@ -16,7 +16,7 @@ Usage:
   breadpkg checksum [DIR]
   breadpkg new [-type TYPE] [-url TARBALL] [-targets FILE] [-yes] [NAME]
   breadpkg index FEEDDIR
-  breadpkg feed -targets FILE -o OUTDIR PACKAGE...
+  breadpkg feed -targets FILE -o OUTDIR [-newest] PACKAGE...
   breadpkg targets [-json]
   breadpkg stamp -targets FILE -for a,b [-policy NAME] [-o OUT] FILE.ipk
   breadpkg version
@@ -62,6 +62,7 @@ func run(args []string) error {
 	yes := fs.Bool("yes", false, "new: accept the defaults without asking")
 	asJSON := fs.Bool("json", false, "targets: print the targets.json in use")
 	verbose := fs.Bool("v", false, "build: list every file in the package")
+	newest := fs.Bool("newest", false, "feed: keep only the highest version of each package")
 	fs.Var(&feeds, "feed", "feed directory or Packages file (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -128,9 +129,9 @@ func run(args []string) error {
 			return err
 		}
 		if t == nil || *out == "" || len(rest) == 0 {
-			return fmt.Errorf("usage: breadpkg feed -targets FILE -o OUTDIR PACKAGE...")
+			return fmt.Errorf("usage: breadpkg feed -targets FILE -o OUTDIR [-newest] PACKAGE...")
 		}
-		return Feed(*out, rest, t)
+		return FeedWith(*out, rest, t, FeedOptions{Newest: *newest})
 	case "stamp":
 		t, err := loadTargetsOpt(*targets)
 		if err != nil {

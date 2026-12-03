@@ -26,12 +26,25 @@ type feedManifest struct {
 	Packages map[string]feedPackage `json:"packages"`
 }
 
+// FeedOptions changes how Feed treats its inputs.
+type FeedOptions struct {
+	// Newest keeps only the highest version when the inputs hold several
+	// versions of one package, instead of refusing them. The older versions
+	// are not checked against the targets.
+	Newest bool
+}
+
 // Feed builds one opkg feed per target from packages that name their targets
 // in a Bread-Targets field. Each feed directory holds the packages for that
 // target plus Packages and Packages.gz; index.json at the top lists them all.
 // Inputs are .ipk files or directories of them. A previous feed in out, which
 // has an index.json, is replaced.
 func Feed(out string, inputs []string, t *Targets) error {
+	return FeedWith(out, inputs, t, FeedOptions{})
+}
+
+// FeedWith is Feed with options.
+func FeedWith(out string, inputs []string, t *Targets, opts FeedOptions) error {
 	var files []string
 	for _, in := range inputs {
 		if st, err := os.Stat(in); err == nil && st.IsDir() {
@@ -53,7 +66,7 @@ func Feed(out string, inputs []string, t *Targets) error {
 		names  []string
 	}
 	var pkgs []pkg
-	seen := map[string]string{}
+	kept := map[string]int{}
 	for _, f := range files {
 		data, err := os.ReadFile(f)
 		if err != nil {
@@ -65,17 +78,29 @@ func Feed(out string, inputs []string, t *Targets) error {
 		}
 		name := FieldValue(fields, "Package")
 		names := strings.Fields(FieldValue(fields, "Bread-Targets"))
-		if len(names) == 0 {
-			return fmt.Errorf("%s has no Bread-Targets; build it with breadpkg or run breadpkg stamp first", filepath.Base(f))
+		if at, dup := kept[name]; dup {
+			other := pkgs[at]
+			if !opts.Newest {
+				return fmt.Errorf("%s and %s are both %s; a feed has one version of each package", filepath.Base(other.file), filepath.Base(f), name)
+			}
+			switch c := CompareVersions(FieldValue(fields, "Version"), FieldValue(other.fields, "Version")); {
+			case c == 0:
+				return fmt.Errorf("%s and %s are both %s %s", filepath.Base(other.file), filepath.Base(f), name, FieldValue(fields, "Version"))
+			case c > 0:
+				pkgs[at] = pkg{f, data, fields, names}
+			}
+			continue
 		}
-		if err := t.CheckPackage(name, names, FieldValue(fields, "Bread-Policy"), fields); err != nil {
-			return fmt.Errorf("%s: %w", filepath.Base(f), err)
-		}
-		if other, dup := seen[name]; dup {
-			return fmt.Errorf("%s and %s are both %s; a feed has one version of each package", filepath.Base(other), filepath.Base(f), name)
-		}
-		seen[name] = f
+		kept[name] = len(pkgs)
 		pkgs = append(pkgs, pkg{f, data, fields, names})
+	}
+	for _, p := range pkgs {
+		if len(p.names) == 0 {
+			return fmt.Errorf("%s has no Bread-Targets; build it with breadpkg or run breadpkg stamp first", filepath.Base(p.file))
+		}
+		if err := t.CheckPackage(FieldValue(p.fields, "Package"), p.names, FieldValue(p.fields, "Bread-Policy"), p.fields); err != nil {
+			return fmt.Errorf("%s: %w", filepath.Base(p.file), err)
+		}
 	}
 
 	if _, err := os.Stat(out); err == nil {

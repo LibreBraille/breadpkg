@@ -34,6 +34,7 @@ Upload the feeds directory so that each target is at BASE/TARGET.
 - Every target gets a directory, even an empty one.
 - A package that names several targets is copied into each.
 - A feed holds one version of each package name.
+- To build from a pool that holds several versions of a package, add -newest. feed then keeps the highest version of each name, compared by dpkg's rules, and ignores the older ones. Two files with the same version are still an error.
 - feed checks the policy and retired names.
 - index.json lists each target and its packages. Nothing on the reader uses it.
 - Running the command again replaces the output directory, but only if breadpkg made it.
