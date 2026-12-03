@@ -760,6 +760,50 @@ func TestFeed(t *testing.T) {
 	}
 }
 
+func TestFeedNewest(t *testing.T) {
+	tg, err := LoadTargets(targetsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := t.TempDir()
+	write := func(version string) string {
+		control := strings.Join([]string{"Package: demo", "Version: " + version, "Architecture: all", "Bread-Targets: all", ""}, "\n")
+		data, err := WriteIPK([]File{{Name: "control", Mode: 0o644, Data: []byte(control)}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(pool, "demo_"+version+"_all.ipk")
+		os.WriteFile(file, data, 0o644)
+		return file
+	}
+	// 1.10-1 is newer than 1.9-2 and 1.9-10 is newer than 1.9-2, which a text sort gets wrong.
+	files := []string{write("1.9-2"), write("1.10-1"), write("1.9-10")}
+	out := filepath.Join(t.TempDir(), "feeds")
+	if err := Feed(out, files, tg); err == nil || !strings.Contains(err.Error(), "one version of each package") {
+		t.Fatalf("without Newest: %v", err)
+	}
+	if err := FeedWith(out, files, tg, FeedOptions{Newest: true}); err != nil {
+		t.Fatal(err)
+	}
+	listing, _ := os.ReadFile(filepath.Join(out, "all", "Packages"))
+	stanzas := ParseControlStanzas(string(listing))
+	if len(stanzas) != 1 || FieldValue(stanzas[0], "Version") != "1.10-1" {
+		t.Errorf("all lists %v, want only demo 1.10-1", stanzas)
+	}
+	for _, old := range []string{"demo_1.9-2_all.ipk", "demo_1.9-10_all.ipk"} {
+		if _, err := os.Stat(filepath.Join(out, "all", old)); err == nil {
+			t.Errorf("%s is in the feed", old)
+		}
+	}
+	// The same version twice is still an error.
+	again := filepath.Join(t.TempDir(), "demo_1.10-1_all.ipk")
+	data, _ := os.ReadFile(files[1])
+	os.WriteFile(again, data, 0o644)
+	if err := FeedWith(filepath.Join(t.TempDir(), "f"), []string{files[1], again}, tg, FeedOptions{Newest: true}); err == nil || !strings.Contains(err.Error(), "both demo 1.10-1") {
+		t.Errorf("same version twice: %v", err)
+	}
+}
+
 func TestFeedVirtualDepends(t *testing.T) {
 	feed := filepath.Join(t.TempDir(), "Packages")
 	os.WriteFile(feed, []byte("Package: nls-speech\nVersion: 0.6-7\nProvides: bread-speech-runtime\n\n"+
